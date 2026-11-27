@@ -30,10 +30,11 @@ export function registerStopCommand(program: Command, _deps: CommandDeps): void 
     .description('Stop tracked mobile preview(s) (ios|android|all)')
     .option('--holder <task>', 'Only stop previews belonging to this holder')
     .option('--device <device>', 'Only stop previews matching this device ID/UDID')
+    .option('--all', 'Stop previews across all platforms')
     .option('--config <path>', 'Path to .rex-mobile.json')
     .action(async (
       platformArg: string | undefined,
-      opts: { holder?: string; device?: string; config?: string },
+      opts: { holder?: string; device?: string; all?: boolean; config?: string },
       cmd: Command,
     ) => {
       if (
@@ -48,8 +49,8 @@ export function registerStopCommand(program: Command, _deps: CommandDeps): void 
       const globals = cmd.optsWithGlobals<{ config?: string }>();
       const loaded = await loadConfig(process.cwd(), opts.config ?? globals.config);
       const messages = await stopPreviews(loaded.config, {
-        platform: platformArg === 'ios' || platformArg === 'android' ? platformArg : undefined,
-        all: !platformArg || platformArg === 'all',
+        platform: !opts.all && (platformArg === 'ios' || platformArg === 'android') ? platformArg : undefined,
+        all: Boolean(opts.all) || !platformArg || platformArg === 'all',
         holder: opts.holder,
         device: opts.device,
       });

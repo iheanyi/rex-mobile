@@ -216,6 +216,47 @@ async function checkUiPassAndScreenrecordCollision(
 
 export const stopAndroidPreview = stopPreview;
 
+async function waitForServeAvdAttached(
+  baseUrl: string,
+  serial: string,
+  timeoutMs: number,
+): Promise<void> {
+  const deadline = Date.now() + Math.min(timeoutMs, 10_000);
+  let attachRequested = false;
+
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${baseUrl}/api`);
+      if (!res.ok) {
+        // Non-serve-avd HTTP server (e.g. test stub) — nothing more to wait for.
+        return;
+      }
+      const data = (await res.json()) as {
+        devices?: Array<{ serial?: string }>;
+        gridStartEndpoint?: string;
+      };
+      if (!Array.isArray(data.devices)) {
+        return;
+      }
+      if (data.devices.some((d) => d.serial === serial) || data.devices.length > 0) {
+        return;
+      }
+      if (!attachRequested && data.gridStartEndpoint) {
+        attachRequested = true;
+        const startUrl = new URL(data.gridStartEndpoint, baseUrl).toString();
+        await fetch(startUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device: serial }),
+        }).catch(() => {});
+      }
+    } catch {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
 export async function startAndroidPreview(
   config: RexMobileConfig,
   locks: LockProvider,
@@ -309,11 +350,13 @@ export async function startAndroidPreview(
   const { pid } = await spawnDetached(cmd, args, { logFile });
 
   if (!opts.noWait) {
+    const waitMs = opts.waitMs ?? 20_000;
     await waitForHttpReady(url, {
-      timeoutMs: opts.waitMs ?? 20_000,
+      timeoutMs: waitMs,
       pid,
       logFile,
     });
+    await waitForServeAvdAttached(url, device.serial, waitMs);
   }
 
   const state: PreviewState = {
