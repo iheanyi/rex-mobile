@@ -1,0 +1,295 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://unpkg.com/rex-mobile/schema.json",
+  "title": "rex-mobile configuration",
+  "description": "Configuration schema for .rex-mobile.json and package.json#rexMobile",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor validation"
+    },
+    "projectType": {
+      "type": "string",
+      "enum": [
+        "native-ios",
+        "native-android",
+        "kmp",
+        "expo",
+        "react-native",
+        "flutter",
+        "unknown"
+      ],
+      "description": "Mobile project type override (auto-detected if omitted)"
+    },
+    "sessionName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Default Rex workspace session name"
+    },
+    "ios": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundleId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "iOS app bundle identifier"
+        },
+        "testBundleId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "iOS test runner bundle identifier"
+        },
+        "basePort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 3200,
+          "description": "Base port for serve-sim (slot N uses basePort + N; ad-hoc uses basePort)"
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "description": "Number of Simulator slots"
+        },
+        "slotSimulators": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Ordered Simulator names mapped to slots 1..N"
+        },
+        "defaultSimulator": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Fallback Simulator name or UDID"
+        },
+        "spinCheck": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["subsystem", "category", "message"],
+          "properties": {
+            "subsystem": {
+              "type": "string",
+              "minLength": 1
+            },
+            "category": {
+              "type": "string",
+              "minLength": 1
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": "iOS unified log predicate for main-thread spin detection during pass end"
+        }
+      }
+    },
+    "android": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Android application package ID"
+        },
+        "mainActivity": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Android launcher activity class name"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 3210,
+          "description": "HTTP/WebSocket preview port for serve-avd"
+        },
+        "defaultDevice": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Default Android device serial, codename, or AVD name"
+        },
+        "blockedDevices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Device codenames or serials blocked unless --owner-approved is passed"
+        },
+        "allowedAvds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Strict emulator AVD allowlist (omit to allow any AVD)"
+        },
+        "codec": {
+          "type": "string",
+          "enum": ["auto", "mjpeg"],
+          "default": "auto",
+          "description": "serve-avd stream codec (auto enables H.264 stream.avcc fan-out)"
+        }
+      }
+    },
+    "locks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["builtin", "external"],
+          "default": "builtin",
+          "description": "Lock provider implementation"
+        },
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "default": "/tmp/rex-mobile-locks",
+          "description": "Directory for lock and preview state files"
+        },
+        "defaultTtlMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "default": 10,
+          "description": "Default lock TTL in minutes"
+        },
+        "maxTtlMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "default": 30,
+          "description": "Maximum allowed lock hold duration in minutes"
+        },
+        "defaultWaitMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 30,
+          "description": "Default lock wait timeout in minutes"
+        },
+        "abandonedSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 900,
+          "description": "Seconds before a dead-PID lock is considered abandoned"
+        },
+        "simSlots": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "description": "Number of Simulator slots managed by the lock provider"
+        },
+        "namedLocks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Named device or build locks shown in status"
+        },
+        "external": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Shell command templates for provider=\"external\"",
+          "properties": {
+            "check": { "type": "string" },
+            "acquire": { "type": "string" },
+            "take": { "type": "string" },
+            "release": { "type": "string" },
+            "renew": { "type": "string" },
+            "status": { "type": "string" },
+            "slot": { "type": "string" },
+            "slotCheck": { "type": "string" },
+            "slotAcquire": { "type": "string" },
+            "slotRelease": { "type": "string" },
+            "slotRenew": { "type": "string" },
+            "slotStatus": { "type": "string" },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "viewport": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaultSplit": {
+          "type": "string",
+          "enum": ["right", "below", "left", "above", "none"],
+          "default": "right",
+          "description": "Default Rex split direction when opening previews"
+        },
+        "defaultRatio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 40,
+          "description": "Rex split ratio percentage (0..100)"
+        },
+        "rexSession": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Rex session label override"
+        }
+      }
+    },
+    "pass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outDir": {
+          "type": "string",
+          "minLength": 1,
+          "default": "/tmp/rex-mobile-pass",
+          "description": "Default output directory for pass evidence"
+        },
+        "displayPresets": {
+          "type": "object",
+          "description": "Named Android wm size/density presets",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["width", "height", "density"],
+            "properties": {
+              "width": { "type": "integer", "minimum": 1 },
+              "height": { "type": "integer", "minimum": 1 },
+              "density": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requireLock": {
+          "type": "boolean",
+          "default": true,
+          "description": "Require an active lock before forwarding mutating MCP tool calls"
+        },
+        "mutatingTools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Additional MCP tool names treated as mutating"
+        },
+        "readOnlyTools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Additional MCP tool names treated as read-only"
+        }
+      }
+    }
+  }
+}

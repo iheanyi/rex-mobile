@@ -235,6 +235,9 @@ export async function exec(
       });
     });
 
+    child.stdin.on('error', () => {
+      // Ignore EPIPE if child exits before stdin write/end completes
+    });
     if (opts?.input !== undefined) {
       child.stdin.write(opts.input);
     }
