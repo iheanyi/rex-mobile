@@ -120,6 +120,19 @@ export {
   type SpawnMcpChildFn,
   isMutatingMcpTool,
 } from './mcp/android-proxy.js';
+export {
+  IOS_MCP_MUTATING_TOOLS,
+  IOS_MCP_READ_ONLY_TOOLS,
+  type IosAxElementRef,
+  type IosAxRect,
+  IosMcpServer,
+  type IosMcpServerOptions,
+  type NormalizedIosAxTree,
+  type RawIosAxNode,
+  isIosMutatingMcpTool,
+  normalizeIosAxTree,
+  parseServeSimListOutput,
+} from './mcp/ios-server.js';
 export { type RunDoctorOptions, runDoctor } from './commands/doctor.js';
 export { type RunInitOptions, type RunInitResult, runInit } from './commands/init.js';
 export { startBothPreviews } from './commands/start.js';

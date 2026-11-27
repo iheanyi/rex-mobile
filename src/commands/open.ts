@@ -18,6 +18,7 @@ export function registerOpenCommand(program: Command, deps: CommandDeps): void {
     .option('--new-tab', 'Open URL in a new tab of an existing terminal-browser pane')
     .option('--ssh <host>', 'Proxy network requests via SSH user@host')
     .option('--label <label>', 'Rex split block label', 'preview')
+    .option('--session <name>', 'Target an existing Rex session when running outside Rex')
     .option('--json', 'Output JSON result')
     .action(
       async (
@@ -28,6 +29,7 @@ export function registerOpenCommand(program: Command, deps: CommandDeps): void {
           newTab?: boolean;
           ssh?: string;
           label?: string;
+          session?: string;
           json?: boolean;
         },
         cmd: Command,
@@ -47,6 +49,7 @@ export function registerOpenCommand(program: Command, deps: CommandDeps): void {
           newTab: Boolean(opts.newTab),
           sshHost: opts.ssh,
           label: opts.label,
+          session: opts.session,
         });
 
         if (opts.json) {

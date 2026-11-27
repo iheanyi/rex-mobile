@@ -25,7 +25,8 @@ rex-mobile lock release <target> --holder <task>
 
 - **`blockedDevices`**: rejected unless `--owner-approved` is explicitly passed.
 - **`allowedAvds`**: when configured, emulators outside the allowlist are rejected.
-- **`rex-mobile mcp --holder <task>`**: wraps `serve-avd mcp` over stdio; read-only tools (`screenshot`, `ui_tree`, `find`, `wait_for`, `foreground`, `event_log`, `list_apps`, `list_devices`, `snapshot` with `op: "list"`) pass without a lock (unless blocked device), while mutating tools are rejected with JSON-RPC `-32001` unless the holder owns the lock.
+- **`rex-mobile mcp ios --holder <task>`**: native lock-checked stdio MCP server wrapping `serve-sim` + `simctl` (`list_devices`, `screenshot`, `ui_tree` with `@eN` refs, `find`, `foreground`, `event_log`, `get_ui` are read-only; `tap` by `@eN`/label/`x,y`, `swipe`, `gesture`, `type_text`, `press_button`, `rotate`, `launch_app`, `terminate_app`, `open_url`, `set_ui`, `permissions`, `ca_debug`, `memory_warning` require a Simulator slot lock or return JSON-RPC `-32001`).
+- **`rex-mobile mcp android --holder <task>`** (or `rex-mobile mcp`): wraps `serve-avd mcp` over stdio; read-only tools pass without a lock (unless blocked device), while mutating tools are rejected with JSON-RPC `-32001` unless the holder owns the lock.
 
 ## 2. Headless Control Plane
 

@@ -394,12 +394,20 @@ export interface ViewportOpenOptions {
   newTab?: boolean;
   sshHost?: string;
   label?: string;
+  session?: string;
 }
 
 export interface ViewportOpenResult {
-  method: 'rex-split' | 'terminal-browser-tab' | 'terminal-browser' | 'terminal-browser-ssh' | 'url';
+  method:
+    | 'rex-split'
+    | 'rex-session'
+    | 'terminal-browser-tab'
+    | 'terminal-browser'
+    | 'terminal-browser-ssh'
+    | 'url';
   url: string;
   browserKey?: string;
+  session?: string;
 }
 
 export interface TerminalBrowserTab {

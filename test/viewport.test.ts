@@ -369,6 +369,50 @@ exit 0
         url: 'http://127.0.0.1:3201',
       });
       expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('http://127.0.0.1:3201'));
+      stderrSpy.mockRestore();
+    });
+
+    it('launches terminal-browser into an existing Rex session when called from outside Rex', async () => {
+      const binDir = await makeTempDir();
+      const rexLog = path.join(binDir, 'rex.log');
+      const mockRex = path.join(binDir, 'rex');
+      const mockTb = path.join(binDir, 'terminal-browser');
+
+      await writeExecutable(
+        mockRex,
+        `#!/bin/sh
+echo "REX:$*" >> "${rexLog}"
+if [ "$1" = "ls" ]; then
+  echo '{"sessions":[{"session_id":"s-9","label":"camper-mobile"}]}'
+  exit 0
+fi
+exit 0
+`,
+      );
+      await writeExecutable(mockTb, '#!/bin/sh\nexit 0\n');
+
+      const detected = await detectProject(binDir);
+      const config = resolveConfig({ viewport: { rexSession: 'camper-mobile' } }, detected);
+
+      process.env.PATH = `${binDir}:/usr/bin:/bin`;
+      process.env.REX_MOBILE_REX_BIN = mockRex;
+
+      const res = await openViewport(
+        config,
+        { url: 'http://127.0.0.1:3201' },
+        { PATH: `${binDir}:/usr/bin:/bin`, TERM_PROGRAM: 'Apple_Terminal' },
+      );
+
+      expect(res).toEqual({
+        method: 'rex-session',
+        url: 'http://127.0.0.1:3201',
+        session: 'camper-mobile',
+      });
+
+      const logged = (await readFile(rexLog, 'utf8')).trim().split('\n');
+      expect(logged[0]).toBe('REX:ls --json');
+      expect(logged[1]).toContain('REX:send -s camper-mobile -w code -b viewport');
+      expect(logged[1]).toContain('http://127.0.0.1:3201');
     });
   });
 

@@ -75,6 +75,7 @@ async function maybeOpenViewport(
     ssh?: string;
     newTab?: boolean;
     label?: string;
+    session?: string;
   },
 ): Promise<void> {
   if (!opts.open) {
@@ -91,6 +92,7 @@ async function maybeOpenViewport(
     sshHost: opts.ssh,
     newTab: opts.newTab,
     label: opts.label,
+    session: opts.session,
   });
 }
 
@@ -113,6 +115,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
     .option('--split <direction>', 'Rex split direction (right|below|left|above|none)')
     .option('--ratio <pct>', 'Rex split percentage (0-100)', (v) => parseIntOpt(v, '--ratio'))
     .option('--ssh <host>', 'Proxy browser network requests over SSH host')
+    .option('--session <name>', 'Target an existing Rex session when running outside Rex')
     .option('--wait-seconds <sec>', 'HTTP readiness timeout in seconds')
     .option('--no-wait', 'Return immediately without waiting for HTTP readiness')
     .option('--config <path>', 'Path to .rex-mobile.json')
@@ -128,6 +131,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
       split?: SplitDirection;
       ratio?: number;
       ssh?: string;
+      session?: string;
       waitSeconds?: string;
       wait: boolean;
       config?: string;
@@ -152,6 +156,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
         split: opts.split,
         ratio: opts.ratio,
         ssh: opts.ssh,
+        session: opts.session,
         label: 'ios-preview',
       });
     });
@@ -171,6 +176,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
     .option('--split <direction>', 'Rex split direction (right|below|left|above|none)')
     .option('--ratio <pct>', 'Rex split percentage (0-100)', (v) => parseIntOpt(v, '--ratio'))
     .option('--ssh <host>', 'Proxy browser network requests over SSH host')
+    .option('--session <name>', 'Target an existing Rex session when running outside Rex')
     .option('--wait-seconds <sec>', 'HTTP readiness timeout in seconds')
     .option('--no-wait', 'Return immediately without waiting for HTTP readiness')
     .option('--config <path>', 'Path to .rex-mobile.json')
@@ -187,6 +193,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
       split?: SplitDirection;
       ratio?: number;
       ssh?: string;
+      session?: string;
       waitSeconds?: string;
       wait: boolean;
       config?: string;
@@ -212,6 +219,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
         split: opts.split,
         ratio: opts.ratio,
         ssh: opts.ssh,
+        session: opts.session,
         label: 'android-preview',
       });
     });
@@ -237,6 +245,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
     .option('--split <direction>', 'Rex split direction (right|below|left|above|none)')
     .option('--ratio <pct>', 'Rex split percentage (0-100)', (v) => parseIntOpt(v, '--ratio'))
     .option('--ssh <host>', 'Proxy browser network requests over SSH host')
+    .option('--session <name>', 'Target an existing Rex session when running outside Rex')
     .option('--wait-seconds <sec>', 'HTTP readiness timeout in seconds')
     .option('--no-wait', 'Return immediately without waiting for HTTP readiness')
     .option('--config <path>', 'Path to .rex-mobile.json')
@@ -257,6 +266,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
       split?: SplitDirection;
       ratio?: number;
       ssh?: string;
+      session?: string;
       waitSeconds?: string;
       wait: boolean;
       config?: string;
@@ -291,6 +301,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
           split: opts.split,
           ratio: opts.ratio,
           ssh: opts.ssh,
+          session: opts.session,
           newTab: false,
           label: 'ios-preview',
         });
@@ -299,6 +310,7 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
           split: opts.split,
           ratio: opts.ratio,
           ssh: opts.ssh,
+          session: opts.session,
           newTab: Boolean(opts.tabs),
           label: 'android-preview',
         });
