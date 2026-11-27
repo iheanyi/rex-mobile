@@ -145,9 +145,9 @@
       "properties": {
         "provider": {
           "type": "string",
-          "enum": ["builtin", "external"],
+          "enum": ["builtin"],
           "default": "builtin",
-          "description": "Lock provider implementation"
+          "description": "Built-in atomic lock provider"
         },
         "dir": {
           "type": "string",
@@ -194,29 +194,6 @@
             "minLength": 1
           },
           "description": "Named device or build locks shown in status"
-        },
-        "external": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "Shell command templates for provider=\"external\"",
-          "properties": {
-            "check": { "type": "string" },
-            "acquire": { "type": "string" },
-            "take": { "type": "string" },
-            "release": { "type": "string" },
-            "renew": { "type": "string" },
-            "status": { "type": "string" },
-            "slot": { "type": "string" },
-            "slotCheck": { "type": "string" },
-            "slotAcquire": { "type": "string" },
-            "slotRelease": { "type": "string" },
-            "slotRenew": { "type": "string" },
-            "slotStatus": { "type": "string" },
-            "timeoutMs": {
-              "type": "integer",
-              "minimum": 1
-            }
-          }
         }
       }
     },

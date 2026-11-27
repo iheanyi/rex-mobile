@@ -22,7 +22,7 @@ export const ProjectTypeSchema = z.enum([
   'unknown',
 ]);
 
-export const LockProviderTypeSchema = z.enum(['builtin', 'external']);
+export const LockProviderTypeSchema = z.enum(['builtin']);
 export const PreviewCodecSchema = z.enum(['auto', 'mjpeg']);
 export const SplitDirectionSchema = z.enum(['right', 'below', 'left', 'above', 'none']);
 
@@ -36,22 +36,6 @@ export const SpinCheckSchema = z.object({
   subsystem: z.string().min(1),
   category: z.string().min(1),
   message: z.string().min(1),
-});
-
-export const ExternalLockHooksSchema = z.object({
-  check: z.string().optional(),
-  acquire: z.string().optional(),
-  take: z.string().optional(),
-  release: z.string().optional(),
-  renew: z.string().optional(),
-  status: z.string().optional(),
-  slot: z.string().optional(),
-  slotCheck: z.string().optional(),
-  slotAcquire: z.string().optional(),
-  slotRelease: z.string().optional(),
-  slotRenew: z.string().optional(),
-  slotStatus: z.string().optional(),
-  timeoutMs: z.number().int().positive().optional(),
 });
 
 export const PartialIosConfigSchema = z.object({
@@ -83,7 +67,6 @@ export const PartialLocksConfigSchema = z.object({
   abandonedSeconds: z.number().int().min(0).optional(),
   simSlots: z.number().int().min(1).optional(),
   namedLocks: z.array(z.string().min(1)).optional(),
-  external: ExternalLockHooksSchema.optional(),
 });
 
 export const PartialViewportConfigSchema = z.object({
@@ -148,7 +131,6 @@ export const RexMobileConfigSchema = z.object({
     abandonedSeconds: z.number().int().min(0),
     simSlots: z.number().int().min(1),
     namedLocks: z.array(z.string().min(1)).optional(),
-    external: ExternalLockHooksSchema.optional(),
   }),
   viewport: z.object({
     defaultSplit: SplitDirectionSchema,
@@ -210,7 +192,6 @@ export function resolveConfig(raw: unknown, detected: DetectedProject): RexMobil
       abandonedSeconds: parsed.locks?.abandonedSeconds ?? 900,
       simSlots,
       namedLocks: parsed.locks?.namedLocks,
-      external: parsed.locks?.external,
     },
     viewport: {
       defaultSplit: parsed.viewport?.defaultSplit ?? 'right',

@@ -83,8 +83,8 @@ In Rex, create the 3-window layout (`code` 60/40 split, `devices` 3-stack, `moni
 
 ```bash
 rex-mobile workspace
-rex-mobile lock take mac-devices --holder task-123
-rex-mobile lock take husky --holder task-123
+rex-mobile lock slot take task-123
+rex-mobile lock take pixel-9 task-123
 
 # Starts iOS (:3201) + Android (:3210) in parallel and opens both as tabs
 # in the right-hand terminal-browser pane (targeting --browser <key> so no second split spawns)
@@ -137,58 +137,65 @@ Environment overrides (`REX_MOBILE_*`):
 - `REX_MOBILE_AVCC_URL` (override `stream.avcc` URL in `pass`)
 - `REX_MOBILE_REX_BIN` (override `rex` binary path)
 
-### Full Camper `.rex-mobile.json` External-Hooks Example
+### Example `.rex-mobile.json`
 
-Repos with existing lock scripts (`scripts/device-lock.sh`, `scripts/sim-slot.sh`) can plug them in via `locks.provider: "external"`:
+`rex-mobile` enforces its built-in atomic lock provider (`provider: "builtin"`) with deterministic Simulator slots, TTLs, and FIFO wait queues—no custom shell lock scripts required:
 
 ```json
 {
   "$schema": "https://unpkg.com/rex-mobile/schema.json",
   "projectType": "kmp",
-  "sessionName": "camper-mobile",
+  "sessionName": "my-app-mobile",
   "ios": {
-    "bundleId": "com.usecamper.app",
-    "testBundleId": "com.usecamper.app.tests",
+    "bundleId": "com.example.app",
+    "testBundleId": "com.example.app.tests",
     "basePort": 3200,
     "slots": 3,
     "slotSimulators": [
-      "Camper Test iPhone",
-      "Camper Second iPhone",
-      "Camper Third iPhone"
+      "iPhone 16 Pro",
+      "iPhone 16",
+      "iPhone 16 Plus"
     ],
     "spinCheck": {
-      "subsystem": "com.camper.app",
+      "subsystem": "com.example.app",
       "category": "Performance",
       "message": "Main thread spinning"
     }
   },
   "android": {
-    "packageId": "com.camper.app.dev",
-    "mainActivity": "com.camper.app.MainActivity",
+    "packageId": "com.example.app.dev",
+    "mainActivity": "com.example.app.MainActivity",
     "port": 3210,
-    "defaultDevice": "husky",
-    "blockedDevices": ["grizzly"],
-    "allowedAvds": ["claude-pixel"],
+    "defaultDevice": "pixel-9",
+    "blockedDevices": ["personal-phone"],
+    "allowedAvds": ["ci-pixel"],
     "codec": "auto"
   },
   "locks": {
-    "provider": "external",
-    "dir": "/tmp",
-    "namedLocks": ["husky", "build-android", "build-ios"],
-    "external": {
-      "check": "scripts/device-lock.sh check {device} {holder}",
-      "acquire": "scripts/device-lock.sh wait {device} {holder} {waitMinutes} --ttl {ttl}",
-      "take": "scripts/device-lock.sh take {device} {holder} --ttl {ttl}",
-      "release": "scripts/device-lock.sh release {device} {holder}",
-      "renew": "scripts/device-lock.sh renew {device} {holder} {minutes}",
-      "status": "scripts/device-lock.sh status {device}",
-      "slot": "scripts/sim-slot.sh slot {holder}",
-      "slotCheck": "scripts/sim-slot.sh check {holder}",
-      "slotAcquire": "scripts/sim-slot.sh take {holder} {exclusiveFlag} --ttl {ttl} {waitMinutes}",
-      "slotRelease": "scripts/sim-slot.sh release {holder}",
-      "slotRenew": "scripts/sim-slot.sh renew {holder} {minutes}",
-      "slotStatus": "scripts/sim-slot.sh status"
+    "provider": "builtin",
+    "dir": "/tmp/rex-mobile-locks",
+    "defaultTtlMinutes": 10,
+    "maxTtlMinutes": 30,
+    "simSlots": 3,
+    "namedLocks": ["pixel-9", "build-android", "build-ios"]
+  },
+  "viewport": {
+    "defaultSplit": "right",
+    "defaultRatio": 40,
+    "rexSession": "my-app-mobile"
+  },
+  "pass": {
+    "outDir": ".claude/evidence",
+    "displayPresets": {
+      "compact": {
+        "width": 1080,
+        "height": 2408,
+        "density": 445
+      }
     }
+  },
+  "mcp": {
+    "requireLock": true
   }
 }
 ```

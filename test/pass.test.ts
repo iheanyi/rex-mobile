@@ -246,14 +246,14 @@ describe('pass envelope (pass.json, steps.log, earlier set-aside, display preset
     await expect(
       startPass(
         config,
-        { task: 'resize-task', platform: 'android', device: 'ADB123', size: 'grizzly', out: outDir },
+        { task: 'resize-task', platform: 'android', device: 'ADB123', size: 'compact', out: outDir },
         failingStartDeps,
       ),
     ).rejects.toThrow(/simulated recording failure/);
 
     expect(wmCalls).toEqual([
-      'adb -s ADB123 shell wm size 1280x2856',
-      'adb -s ADB123 shell wm density 528',
+      'adb -s ADB123 shell wm size 1080x2408',
+      'adb -s ADB123 shell wm density 445',
       'adb -s ADB123 shell wm size reset',
       'adb -s ADB123 shell wm density reset',
     ]);
@@ -282,7 +282,7 @@ describe('pass envelope (pass.json, steps.log, earlier set-aside, display preset
     process.env.REX_MOBILE_AVCC_URL = 'http://127.0.0.1:3999/helper/ADB123/stream.avcc';
     await startPass(
       config,
-      { task: 'resize-task', platform: 'android', device: 'ADB123', size: 'grizzly', out: outDir },
+      { task: 'resize-task', platform: 'android', device: 'ADB123', size: 'compact', out: outDir },
       endFailureDeps,
     );
 
@@ -290,8 +290,8 @@ describe('pass envelope (pass.json, steps.log, earlier set-aside, display preset
       /stop recorder exploded/,
     );
     expect(wmCalls).toEqual([
-      'adb -s ADB123 shell wm size 1280x2856',
-      'adb -s ADB123 shell wm density 528',
+      'adb -s ADB123 shell wm size 1080x2408',
+      'adb -s ADB123 shell wm density 445',
       'adb -s ADB123 shell wm size reset',
       'adb -s ADB123 shell wm density reset',
     ]);

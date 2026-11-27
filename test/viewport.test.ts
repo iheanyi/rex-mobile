@@ -383,7 +383,7 @@ exit 0
         `#!/bin/sh
 echo "REX:$*" >> "${rexLog}"
 if [ "$1" = "ls" ]; then
-  echo '{"sessions":[{"session_id":"s-9","label":"camper-mobile"}]}'
+  echo '{"sessions":[{"session_id":"s-9","label":"my-app-mobile"}]}'
   exit 0
 fi
 exit 0
@@ -392,7 +392,7 @@ exit 0
       await writeExecutable(mockTb, '#!/bin/sh\nexit 0\n');
 
       const detected = await detectProject(binDir);
-      const config = resolveConfig({ viewport: { rexSession: 'camper-mobile' } }, detected);
+      const config = resolveConfig({ viewport: { rexSession: 'my-app-mobile' } }, detected);
 
       process.env.PATH = `${binDir}:/usr/bin:/bin`;
       process.env.REX_MOBILE_REX_BIN = mockRex;
@@ -406,12 +406,12 @@ exit 0
       expect(res).toEqual({
         method: 'rex-session',
         url: 'http://127.0.0.1:3201',
-        session: 'camper-mobile',
+        session: 'my-app-mobile',
       });
 
       const logged = (await readFile(rexLog, 'utf8')).trim().split('\n');
       expect(logged[0]).toBe('REX:ls --json');
-      expect(logged[1]).toContain('REX:send -s camper-mobile -w code -b viewport');
+      expect(logged[1]).toContain('REX:send -s my-app-mobile -w code -b viewport');
       expect(logged[1]).toContain('http://127.0.0.1:3201');
     });
   });

@@ -71,10 +71,10 @@ rex-mobile start android --holder <task>
 rex-mobile record android --holder <task> --out /tmp/clip.mp4 --duration 15
 
 # Or capture revision-bound evidence (pass.json, steps.log, screenshots, MP4, display preset restore):
-rex-mobile pass start --task <task> --platform android --device <serial> --size grizzly
-rex-mobile pass shot --task <task> --name home
-rex-mobile pass note --task <task> "Header fits at 388dp. PASS"
-rex-mobile pass end --task <task>
+rex-mobile pass start <task> android <serial> --size compact
+rex-mobile pass shot <task> home
+rex-mobile pass note <task> "Header fits at compact preset. PASS"
+rex-mobile pass end <task>
 rex-mobile stop android --holder <task>
 ```
 

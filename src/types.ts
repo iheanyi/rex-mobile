@@ -9,7 +9,7 @@ export type ProjectType =
   | 'flutter'
   | 'unknown';
 
-export type LockProviderType = 'builtin' | 'external';
+export type LockProviderType = 'builtin';
 export type PreviewCodec = 'auto' | 'mjpeg';
 export type PreviewTheme = 'light' | 'dark';
 export type SplitDirection = 'right' | 'below' | 'left' | 'above' | 'none';
@@ -18,31 +18,6 @@ export interface DisplayPreset {
   width: number;
   height: number;
   density: number;
-}
-
-export interface ExternalLockHooksConfig {
-  /** Check if holder currently owns lock (exit 0 = yes, non-zero = no). Placeholders: {device} {target} {holder} */
-  check?: string;
-  /** Acquire or wait for lock. Placeholders: {device} {target} {holder} {ttl} {waitMinutes} {exclusiveFlag} */
-  acquire?: string;
-  /** Immediate non-waiting take (optional). Placeholders: {device} {target} {holder} {ttl} */
-  take?: string;
-  /** Release lock. Placeholders: {device} {target} {holder} */
-  release?: string;
-  /** Renew lock TTL. Placeholders: {device} {target} {holder} {minutes} */
-  renew?: string;
-  /** Print lock status text or JSON. Placeholders: {device} {target} */
-  status?: string;
-  /** Print slot lock name(s) or slot number(s) held by holder. Placeholders: {holder} */
-  slot?: string;
-  /** Optional dedicated iOS Simulator slot hooks (e.g. Camper scripts/sim-slot.sh) */
-  slotCheck?: string;
-  slotAcquire?: string;
-  slotRelease?: string;
-  slotRenew?: string;
-  slotStatus?: string;
-  /** Subprocess timeout in ms (default 30000 for check/release/status, waitMinutes*60000 + 10000 for acquire) */
-  timeoutMs?: number;
 }
 
 export interface SpinCheckConfig {
@@ -81,7 +56,6 @@ export interface LocksConfig {
   abandonedSeconds: number;
   simSlots: number;
   namedLocks?: string[];
-  external?: ExternalLockHooksConfig;
 }
 
 export interface ViewportConfig {

@@ -373,7 +373,7 @@ rl.on('line', (line) => {
 
         const typeResp = await client.request(2, 'tools/call', {
           name: 'type_text',
-          arguments: { text: 'camper' },
+          arguments: { text: 'hello' },
         });
         expect((typeResp.result as { content: Array<{ text: string }> }).content[0]?.text).toBe(
           'executed:type_text',

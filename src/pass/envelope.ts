@@ -190,10 +190,7 @@ export async function findActiveAvccUrl(
   }
 
   const previewFiles = entries.filter(
-    (name) =>
-      (name.startsWith('rex-mobile-preview-android-') ||
-        name.startsWith('camper-preview-android-')) &&
-      name.endsWith('.json'),
+    (name) => name.startsWith('rex-mobile-preview-android-') && name.endsWith('.json'),
   );
 
   for (const file of previewFiles) {
@@ -345,7 +342,7 @@ export async function startPass(
   const execFn = deps.exec ?? exec;
   const spawnFn = deps.spawnRecorder ?? spawnDetached;
   const pidAliveFn = deps.isPidAlive ?? isPidAlive;
-  const lockProvider = deps.lockProvider ?? createLockProvider(config, deps.cwd);
+  const lockProvider = deps.lockProvider ?? createLockProvider(config);
   const cwd = deps.cwd ?? process.cwd();
   const now = deps.now ?? (() => new Date());
 
@@ -566,7 +563,7 @@ export async function capturePassShot(
 ): Promise<string> {
   const execFn = deps.exec ?? exec;
   const execBinFn = deps.execBinary ?? execBinaryDefault;
-  const lockProvider = deps.lockProvider ?? createLockProvider(config, deps.cwd);
+  const lockProvider = deps.lockProvider ?? createLockProvider(config);
   const now = deps.now ?? (() => new Date());
 
   const state = await loadPassState(config, opts.task);
@@ -648,7 +645,7 @@ export async function endPass(
 ): Promise<PassManifest> {
   const execFn = deps.exec ?? exec;
   const stopProcessFn = deps.stopProcess ?? killProcessGroup;
-  const lockProvider = deps.lockProvider ?? createLockProvider(config, deps.cwd);
+  const lockProvider = deps.lockProvider ?? createLockProvider(config);
   const now = deps.now ?? (() => new Date());
 
   const state = await loadPassState(config, opts.task);

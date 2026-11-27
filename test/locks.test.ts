@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Command } from 'commander';
@@ -8,7 +8,6 @@ import { registerLockCommand } from '../src/commands/lock.js';
 import { detectProject } from '../src/config/detect.js';
 import { resolveConfig } from '../src/config/schema.js';
 import { BuiltinLockProvider } from '../src/locks/builtin.js';
-import { ExternalLockProvider, parseExternalLockStatus } from '../src/locks/external.js';
 import { createLockProvider } from '../src/locks/provider.js';
 import type { RexMobileConfig } from '../src/types.js';
 
@@ -16,7 +15,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-describe('locks (builtin, external, slot pool, CLI)', () => {
+describe('locks (builtin, slot pool, CLI)', () => {
   const tempDirs: string[] = [];
   let prevLockDir: string | undefined;
   let prevPollMs: string | undefined;
@@ -285,203 +284,14 @@ describe('locks (builtin, external, slot pool, CLI)', () => {
     expect(await provider.slotsOf('perf-trace')).toEqual([]);
   });
 
-  it('invokes ExternalLockProvider shell hooks and parses plain-text & JSON status', async () => {
+  it('always uses BuiltinLockProvider and rejects external lock configs', async () => {
     const dir = await makeTempDir();
-    const stateFile = path.join(dir, 'hook-state.txt');
-    const lockScript = path.join(dir, 'mock-device-lock.sh');
-    const slotScript = path.join(dir, 'mock-sim-slot.sh');
-
-    await writeFile(
-      lockScript,
-      `#!/usr/bin/env bash
-set -euo pipefail
-cmd="$1"
-dev="$2"
-case "$cmd" in
-  take)
-    holder="$3"
-    if [ -f "${stateFile}.$dev" ]; then
-      echo "device-lock: $dev is held by $(cat "${stateFile}.$dev") for 1 min." >&2
-      exit 75
-    fi
-    printf '%s' "$holder" > "${stateFile}.$dev"
-    exit 0
-    ;;
-  wait)
-    holder="$3"
-    printf '%s' "$holder" > "${stateFile}.$dev"
-    exit 0
-    ;;
-  check)
-    holder="$3"
-    if [ -f "${stateFile}.$dev" ] && [ "$(cat "${stateFile}.$dev")" = "$holder" ]; then
-      exit 0
-    fi
-    echo "device-lock: $dev is not held by $holder" >&2
-    exit 75
-    ;;
-  release)
-    holder="$3"
-    if [ -f "${stateFile}.$dev" ] && [ "$(cat "${stateFile}.$dev")" = "$holder" ]; then
-      rm -f "${stateFile}.$dev"
-      exit 0
-    fi
-    exit 1
-    ;;
-  renew)
-    exit 0
-    ;;
-  status)
-    if [ "$dev" = "json-dev" ]; then
-      echo '{"target":"json-dev","locked":true,"holder":"json-agent","heldSeconds":60,"ttlSeconds":600,"remainingSeconds":540,"expired":false,"waiters":[]}'
-      exit 0
-    fi
-    if [ -f "${stateFile}.$dev" ]; then
-      echo "$dev: held by $(cat "${stateFile}.$dev") for 2 min (8 min left)"
-      echo "  waiting #1: next-agent (starts in about 8 min)"
-    else
-      echo "$dev: free"
-    fi
-    exit 0
-    ;;
-esac
-`,
-    );
-    await chmod(lockScript, 0o755);
-
-    await writeFile(
-      slotScript,
-      `#!/usr/bin/env bash
-set -euo pipefail
-cmd="$1"
-shift
-case "$cmd" in
-  take)
-    holder="$1"
-    shift
-    exclusive=""
-    for arg in "$@"; do
-      if [ "$arg" = "--exclusive" ]; then exclusive=1; fi
-    done
-    if [ -n "$exclusive" ]; then
-      printf '1\\n2\\n3\\n'
-    else
-      printf '2\\n'
-    fi
-    exit 0
-    ;;
-  slot)
-    printf 'mac-devices-2\\n'
-    exit 0
-    ;;
-  check)
-    exit 0
-    ;;
-  renew)
-    exit 0
-    ;;
-  release)
-    exit 0
-    ;;
-  status)
-    echo "mac-devices-1: free"
-    echo "mac-devices-2: held by ios-worker for 3 min (7 min left)"
-    echo "mac-devices-3: held by old-worker for 12 min (expired)"
-    echo "queue: mac-devices: free"
-    echo "  next in line: 0 ahead, starts in about 0 min"
-    exit 0
-    ;;
-esac
-`,
-    );
-    await chmod(slotScript, 0o755);
-
     const detected = await detectProject(dir);
-    const config = resolveConfig(
-      {
-        locks: {
-          provider: 'external',
-          dir,
-          external: {
-            check: `${lockScript} check {device} {holder}`,
-            acquire: `${lockScript} wait {device} {holder} {waitMinutes} --ttl {ttl}`,
-            take: `${lockScript} take {device} {holder} --ttl {ttl}`,
-            release: `${lockScript} release {device} {holder}`,
-            renew: `${lockScript} renew {device} {holder} {minutes}`,
-            status: `${lockScript} status {device}`,
-            slot: `${slotScript} slot {holder}`,
-            slotCheck: `${slotScript} check {holder}`,
-            slotAcquire: `${slotScript} take {holder} {exclusiveFlag} --ttl {ttl} {waitMinutes}`,
-            slotRelease: `${slotScript} release {holder}`,
-            slotRenew: `${slotScript} renew {holder} {minutes}`,
-            slotStatus: `${slotScript} status`,
-          },
-        },
-      },
-      detected,
-    );
-
-    const provider = createLockProvider(config);
-    expect(provider).toBeInstanceOf(ExternalLockProvider);
-
-    const take1 = await provider.acquire({ target: 'husky', holder: 'alpha', noWait: true });
-    expect(take1.acquired).toBe(true);
-
-    const take2 = await provider.acquire({ target: 'husky', holder: 'beta', noWait: true });
-    expect(take2.acquired).toBe(false);
-    expect(take2.message).toContain('alpha');
-
-    expect((await provider.check('husky', 'alpha')).ok).toBe(true);
-    expect((await provider.check('husky', 'beta')).ok).toBe(false);
-
-    const st = await provider.status('husky');
-    expect(st.locked).toBe(true);
-    expect(st.holder).toBe('alpha');
-    expect(st.heldSeconds).toBe(120);
-    expect(st.remainingSeconds).toBe(480);
-    expect(st.waiters).toEqual([
-      { ticket: 'waiter-1', holder: 'next-agent', ahead: 0, etaMinutes: 8 },
-    ]);
-    expect(st.rawOutput).toContain('waiting #1: next-agent');
-
-    const jsonSt = await provider.status('json-dev');
-    expect(jsonSt.locked).toBe(true);
-    expect(jsonSt.holder).toBe('json-agent');
-    expect(jsonSt.rawOutput).toContain('json-agent');
-
-    expect(await provider.release('husky', 'beta')).toBe(false);
-    expect(await provider.release('husky', 'alpha')).toBe(true);
-    expect((await provider.status('husky')).locked).toBe(false);
-
-    // Slot hooks
-    const slotShared = await provider.acquireSlot({ holder: 'ios-worker', noWait: true });
-    expect(slotShared.acquired).toBe(true);
-    expect(slotShared.slots).toEqual([2]);
-
-    const slotExcl = await provider.acquireSlot({
-      holder: 'ios-excl',
-      exclusive: true,
-      noWait: true,
-    });
-    expect(slotExcl.acquired).toBe(true);
-    expect(slotExcl.slots).toEqual([1, 2, 3]);
-
-    expect(await provider.slotsOf('ios-worker')).toEqual([2]);
-    expect((await provider.checkSlot('ios-worker')).slots).toEqual([2]);
-    expect(await provider.renewSlot('ios-worker', 10)).toBe(true);
-    expect(await provider.releaseSlot('ios-worker')).toBe(true);
-
-    const slotStatuses = await provider.slotStatus();
-    expect(slotStatuses).toHaveLength(3);
-    expect(slotStatuses[0]!.locked).toBe(false);
-    expect(slotStatuses[1]!.holder).toBe('ios-worker');
-    expect(slotStatuses[2]!.expired).toBe(true);
-    expect(slotStatuses[0]!.rawOutput).toContain('queue: mac-devices: free');
-
-    // Also test direct parser edge case
-    const freeParsed = parseExternalLockStatus('husky', 'husky: free\n');
-    expect(freeParsed.locked).toBe(false);
-    expect(freeParsed.rawOutput).toBe('husky: free\n');
+    const config = resolveConfig({ locks: { dir } }, detected);
+    expect(createLockProvider(config)).toBeInstanceOf(BuiltinLockProvider);
+    expect(() =>
+      resolveConfig({ locks: { provider: 'external' as unknown as 'builtin' } }, detected),
+    ).toThrow();
   });
 
   it('wires lock CLI commands via registerLockCommand', async () => {

@@ -156,10 +156,7 @@ async function readBootedFileUdid(
   dirs: string[],
   slot: number,
 ): Promise<string | undefined> {
-  const names = [
-    `rex-mobile-mac-devices-${slot}.booted`,
-    `camper-mac-devices-${slot}.booted`,
-  ];
+  const names = [`rex-mobile-mac-devices-${slot}.booted`];
   for (const dir of dirs) {
     for (const name of names) {
       const candidate = path.join(dir, name);

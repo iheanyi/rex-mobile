@@ -34,7 +34,6 @@ export {
 export { detectProject } from './config/detect.js';
 export {
   DisplayPresetSchema,
-  ExternalLockHooksSchema,
   LockProviderTypeSchema,
   PartialAndroidConfigSchema,
   PartialIosConfigSchema,
@@ -53,7 +52,6 @@ export {
 } from './config/schema.js';
 export { createLockProvider } from './locks/provider.js';
 export { BuiltinLockProvider } from './locks/builtin.js';
-export { ExternalLockProvider, parseExternalLockStatus } from './locks/external.js';
 export {
   buildBinaryCommand,
   discoverIosSimulators,

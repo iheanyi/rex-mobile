@@ -267,53 +267,31 @@ describe('CLI & SDK end-to-end', () => {
     expect(statusJson.simSlots.every((s) => !s.locked)).toBe(true);
 
     // Verify global --config works both before and after subcommand
-    const extCfgPath = path.join(root, 'external-config.json');
-    const mockHook = path.join(binDir, 'mock-lock.sh');
+    const customCfgPath = path.join(root, 'custom-config.json');
     await writeFile(
-      mockHook,
-      `#!/bin/sh
-if [ "$1" = "status" ]; then
-  echo "$2: free"
-  exit 0
-fi
-if [ "$1" = "slot-status" ]; then
-  echo "mac-devices-1: free"
-  echo "mac-devices-2: free"
-  exit 0
-fi
-exit 0
-`,
-      'utf8',
-    );
-    await chmod(mockHook, 0o755);
-    await writeFile(
-      extCfgPath,
+      customCfgPath,
       JSON.stringify({
         locks: {
-          provider: 'external',
+          provider: 'builtin',
           simSlots: 2,
-          namedLocks: ['husky', 'build-android'],
-          external: {
-            status: `${mockHook} status {device}`,
-            slotStatus: `${mockHook} slot-status`,
-          },
+          namedLocks: ['pixel-9', 'build-android'],
         },
       }),
       'utf8',
     );
 
     for (const args of [
-      ['--config', extCfgPath, 'status', '--json'],
-      ['status', '--config', extCfgPath, '--json'],
+      ['--config', customCfgPath, 'status', '--json'],
+      ['status', '--config', customCfgPath, '--json'],
     ]) {
-      const extRes = await runCli(args, { cwd: projectDir, env });
-      expect(extRes.exitCode).toBe(0);
-      const extJson = JSON.parse(extRes.stdout) as {
+      const cfgRes = await runCli(args, { cwd: projectDir, env });
+      expect(cfgRes.exitCode).toBe(0);
+      const cfgJson = JSON.parse(cfgRes.stdout) as {
         simSlots: Array<{ target: string }>;
         locks: Array<{ target: string; locked: boolean }>;
       };
-      expect(extJson.simSlots.map((s) => s.target)).toEqual(['mac-devices-1', 'mac-devices-2']);
-      expect(extJson.locks.map((l) => l.target)).toEqual(['husky', 'build-android']);
+      expect(cfgJson.simSlots.map((s) => s.target)).toEqual(['mac-devices-1', 'mac-devices-2']);
+      expect(cfgJson.locks.map((l) => l.target)).toEqual(['pixel-9', 'build-android']);
     }
   });
 
@@ -654,8 +632,7 @@ process.exit(0);
       'detectProject',
       'createLockProvider',
       'BuiltinLockProvider',
-      'ExternalLockProvider',
-      'parseExternalLockStatus',
+      'IosMcpServer',
       'discoverIosSimulators',
       'startIosPreview',
       'stopIosPreview',

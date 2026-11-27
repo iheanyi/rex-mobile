@@ -11,7 +11,7 @@ export const DEFAULT_LOCK_DIR = '/tmp/rex-mobile-locks';
 export const DEFAULT_SIM_SLOTS = 3;
 
 export const DEFAULT_DISPLAY_PRESETS: Record<string, DisplayPreset> = {
-  grizzly: { width: 1280, height: 2856, density: 528 },
+  compact: { width: 1080, height: 2408, density: 445 },
 };
 
 export function parseEnvPort(envKey: string): number | undefined {

@@ -178,10 +178,7 @@ async function checkUiPassAndScreenrecordCollision(
   dirs: string[],
 ): Promise<void> {
   const safeHolder = sanitizeHolder(holder);
-  const passNames = [
-    `rex-mobile-pass-${safeHolder}.json`,
-    `camper-ui-pass-${safeHolder}.json`,
-  ];
+  const passNames = [`rex-mobile-pass-${safeHolder}.json`];
 
   for (const dir of dirs) {
     for (const fileName of passNames) {

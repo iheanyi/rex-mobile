@@ -454,18 +454,6 @@ describe('runtime: iOS, Android, start/stop/status', () => {
     await stopPreviews(config, { platform: 'android', holder: 'task-h' });
     await rm(passFile);
 
-    // 1b. Guard: camper-ui-pass-<holder>.json without avcc_recorder also blocks --codec auto
-    const camperPassFile = path.join(tmpDir, 'camper-ui-pass-task-h.json');
-    await writeFile(camperPassFile, JSON.stringify({ task: 'task-h' }));
-    await expect(
-      startAndroidPreview(config, locks, {
-        holder: 'task-h',
-        device: 'husky',
-        noWait: true,
-      }),
-    ).rejects.toThrow(/stream\.avcc/);
-    await rm(camperPassFile);
-
     // 2. Guard: active on-device screenrecord blocks --codec auto
     process.env.FAKE_ADB_PIDOF_SCREENRECORD = '9876';
     await expect(

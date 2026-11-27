@@ -164,79 +164,62 @@ describe('Stage 0 config, detection, exec, and ports', () => {
       expect(loadedFromRepoRoot.config.sessionName).toBe('repo-root-session');
     });
 
-    it('validates Camper drop-in external .rex-mobile.json configuration', async () => {
+    it('validates a full native builtin .rex-mobile.json configuration', async () => {
       const dir = await makeTempDir();
-      const camperConfig = {
+      const fullConfig = {
         $schema: 'https://unpkg.com/rex-mobile/schema.json',
         projectType: 'kmp',
-        sessionName: 'camper-mobile',
+        sessionName: 'sample-mobile',
         ios: {
-          bundleId: 'com.usecamper.app',
-          testBundleId: 'com.usecamper.app.tests',
+          bundleId: 'com.example.app',
+          testBundleId: 'com.example.app.tests',
           basePort: 3200,
           slots: 3,
-          slotSimulators: [
-            'Camper Test iPhone',
-            'Camper Second iPhone',
-            'Camper Third iPhone',
-          ],
+          slotSimulators: ['Test iPhone 1', 'Test iPhone 2', 'Test iPhone 3'],
           spinCheck: {
-            subsystem: 'com.camper.app',
+            subsystem: 'com.example.app',
             category: 'Performance',
             message: 'Main thread spinning',
           },
         },
         android: {
-          packageId: 'com.camper.app.dev',
-          mainActivity: 'com.camper.app.MainActivity',
+          packageId: 'com.example.app.dev',
+          mainActivity: 'com.example.app.MainActivity',
           port: 3210,
-          defaultDevice: 'husky',
-          blockedDevices: ['grizzly'],
-          allowedAvds: ['claude-pixel'],
+          defaultDevice: 'pixel-9',
+          blockedDevices: ['personal-phone'],
+          allowedAvds: ['ci-pixel'],
           codec: 'auto',
         },
         locks: {
-          provider: 'external',
-          dir: '/tmp',
-          namedLocks: ['husky', 'build-android', 'build-ios'],
-          external: {
-            check: 'scripts/device-lock.sh check {device} {holder}',
-            acquire: 'scripts/device-lock.sh wait {device} {holder} {waitMinutes} --ttl {ttl}',
-            take: 'scripts/device-lock.sh take {device} {holder} --ttl {ttl}',
-            release: 'scripts/device-lock.sh release {device} {holder}',
-            renew: 'scripts/device-lock.sh renew {device} {holder} {minutes}',
-            status: 'scripts/device-lock.sh status {device}',
-            slot: 'scripts/sim-slot.sh slot {holder}',
-            slotCheck: 'scripts/sim-slot.sh check {holder}',
-            slotAcquire:
-              'scripts/sim-slot.sh take {holder} {exclusiveFlag} --ttl {ttl} {waitMinutes}',
-            slotRelease: 'scripts/sim-slot.sh release {holder}',
-            slotRenew: 'scripts/sim-slot.sh renew {holder} {minutes}',
-            slotStatus: 'scripts/sim-slot.sh status',
-          },
+          provider: 'builtin',
+          dir: '/tmp/rex-mobile-locks',
+          namedLocks: ['pixel-9', 'build-android', 'build-ios'],
         },
       };
-      await writeFile(path.join(dir, '.rex-mobile.json'), JSON.stringify(camperConfig, null, 2));
+      await writeFile(path.join(dir, '.rex-mobile.json'), JSON.stringify(fullConfig, null, 2));
 
       const loaded = await loadConfig(dir);
       expect(loaded.config.projectType).toBe('kmp');
-      expect(loaded.config.locks.provider).toBe('external');
-      expect(loaded.config.locks.dir).toBe('/tmp');
-      expect(loaded.config.locks.external?.slotAcquire).toContain('{exclusiveFlag}');
+      expect(loaded.config.locks.provider).toBe('builtin');
+      expect(loaded.config.locks.dir).toBe('/tmp/rex-mobile-locks');
       expect(loaded.config.ios.slotSimulators).toHaveLength(3);
-      expect(loaded.config.android.blockedDevices).toEqual(['grizzly']);
-      expect(loaded.config.android.allowedAvds).toEqual(['claude-pixel']);
-      expect(loaded.config.pass.displayPresets.grizzly).toEqual({
-        width: 1280,
-        height: 2856,
-        density: 528,
+      expect(loaded.config.android.blockedDevices).toEqual(['personal-phone']);
+      expect(loaded.config.android.allowedAvds).toEqual(['ci-pixel']);
+      expect(loaded.config.pass.displayPresets.compact).toEqual({
+        width: 1080,
+        height: 2408,
+        density: 445,
       });
     });
 
-    it('rejects invalid configurations and missing explicit config files', async () => {
+    it('rejects external lock provider, invalid configurations, and missing explicit config files', async () => {
       const dir = await makeTempDir();
       const detected = await detectProject(dir);
 
+      expect(() =>
+        resolveConfig({ locks: { provider: 'external' } }, detected),
+      ).toThrow();
       expect(() =>
         resolveConfig({ locks: { provider: 'invalid-provider' } }, detected),
       ).toThrow();
@@ -311,7 +294,7 @@ describe('Stage 0 config, detection, exec, and ports', () => {
     it('detects kmp from composeApp/build.gradle.kts', async () => {
       const dir = await makeTempDir();
       await mkdir(path.join(dir, 'composeApp'), { recursive: true });
-      await mkdir(path.join(dir, 'iosApp', 'Camper.xcodeproj'), { recursive: true });
+      await mkdir(path.join(dir, 'iosApp', 'SampleApp.xcodeproj'), { recursive: true });
       await writeFile(
         path.join(dir, 'composeApp', 'build.gradle.kts'),
         `plugins {\n  kotlin("multiplatform")\n  id("com.android.application")\n}\nandroid {\n  defaultConfig { applicationId = "com.example.kmp" }\n}\n`,
@@ -321,7 +304,7 @@ describe('Stage 0 config, detection, exec, and ports', () => {
       expect(detected.type).toBe('kmp');
       expect(detected.platforms).toEqual(['ios', 'android']);
       expect(detected.android?.packageId).toBe('com.example.kmp');
-      expect(detected.ios?.projectPath).toBe('iosApp/Camper.xcodeproj');
+      expect(detected.ios?.projectPath).toBe('iosApp/SampleApp.xcodeproj');
     });
 
     it('detects native-ios', async () => {
