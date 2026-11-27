@@ -131,8 +131,9 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
       waitSeconds?: string;
       wait: boolean;
       config?: string;
-    }) => {
-      const loaded = await loadConfig(process.cwd(), opts.config);
+    }, cmd: Command) => {
+      const globals = cmd.optsWithGlobals<{ config?: string }>();
+      const loaded = await loadConfig(process.cwd(), opts.config ?? globals.config);
       const locks = deps.createLockProvider(loaded.config);
       const state = await startIosPreview(loaded.config, locks, {
         holder: opts.holder,
@@ -189,8 +190,9 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
       waitSeconds?: string;
       wait: boolean;
       config?: string;
-    }) => {
-      const loaded = await loadConfig(process.cwd(), opts.config);
+    }, cmd: Command) => {
+      const globals = cmd.optsWithGlobals<{ config?: string }>();
+      const loaded = await loadConfig(process.cwd(), opts.config ?? globals.config);
       const locks = deps.createLockProvider(loaded.config);
       const state = await startAndroidPreview(loaded.config, locks, {
         holder: opts.holder,
@@ -258,8 +260,9 @@ export function registerStartCommand(program: Command, deps: CommandDeps): void 
       waitSeconds?: string;
       wait: boolean;
       config?: string;
-    }) => {
-      const loaded = await loadConfig(process.cwd(), opts.config);
+    }, cmd: Command) => {
+      const globals = cmd.optsWithGlobals<{ config?: string }>();
+      const loaded = await loadConfig(process.cwd(), opts.config ?? globals.config);
       const locks = deps.createLockProvider(loaded.config);
       const { ios, android } = await startBothPreviews(loaded.config, locks, {
         holder: opts.holder,

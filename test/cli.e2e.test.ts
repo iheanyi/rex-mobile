@@ -265,6 +265,56 @@ describe('CLI & SDK end-to-end', () => {
     expect(statusJson.previews).toEqual([]);
     expect(statusJson.simSlots).toHaveLength(3);
     expect(statusJson.simSlots.every((s) => !s.locked)).toBe(true);
+
+    // Verify global --config works both before and after subcommand
+    const extCfgPath = path.join(root, 'external-config.json');
+    const mockHook = path.join(binDir, 'mock-lock.sh');
+    await writeFile(
+      mockHook,
+      `#!/bin/sh
+if [ "$1" = "status" ]; then
+  echo "$2: free"
+  exit 0
+fi
+if [ "$1" = "slot-status" ]; then
+  echo "mac-devices-1: free"
+  echo "mac-devices-2: free"
+  exit 0
+fi
+exit 0
+`,
+      'utf8',
+    );
+    await chmod(mockHook, 0o755);
+    await writeFile(
+      extCfgPath,
+      JSON.stringify({
+        locks: {
+          provider: 'external',
+          simSlots: 2,
+          namedLocks: ['husky', 'build-android'],
+          external: {
+            status: `${mockHook} status {device}`,
+            slotStatus: `${mockHook} slot-status`,
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    for (const args of [
+      ['--config', extCfgPath, 'status', '--json'],
+      ['status', '--config', extCfgPath, '--json'],
+    ]) {
+      const extRes = await runCli(args, { cwd: projectDir, env });
+      expect(extRes.exitCode).toBe(0);
+      const extJson = JSON.parse(extRes.stdout) as {
+        simSlots: Array<{ target: string }>;
+        locks: Array<{ target: string; locked: boolean }>;
+      };
+      expect(extJson.simSlots.map((s) => s.target)).toEqual(['mac-devices-1', 'mac-devices-2']);
+      expect(extJson.locks.map((l) => l.target)).toEqual(['husky', 'build-android']);
+    }
   });
 
   it('exercises lock take/check/status/renew/release and lock slot take/of/release via CLI', async () => {

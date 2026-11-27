@@ -158,13 +158,15 @@ export function registerRecordCommand(program: Command, deps: CommandDeps): void
         timeout?: number;
         config?: string;
       },
+      cmd: Command,
     ) => {
       const platform = platformArg ?? 'android';
       if (platform !== 'android' && platform !== 'ios') {
         throw new Error(`Invalid platform "${platform}": expected android or ios.`);
       }
 
-      const loaded = await loadConfig(process.cwd(), opts.config);
+      const globals = cmd.optsWithGlobals<{ config?: string }>();
+      const loaded = await loadConfig(process.cwd(), opts.config ?? globals.config);
       const stateDir = getStateDir(loaded.config.locks.dir);
 
       if (platform === 'ios' && !opts.avccUrl) {

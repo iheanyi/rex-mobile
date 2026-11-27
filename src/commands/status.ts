@@ -74,8 +74,9 @@ export function registerStatusCommand(program: Command, deps: CommandDeps): void
     .option('--holder <task>', 'Filter previews by holder')
     .option('--json', 'Output status as JSON')
     .option('--config <path>', 'Path to .rex-mobile.json')
-    .action(async (opts: { holder?: string; json?: boolean; config?: string }) => {
-      const loaded = await loadConfig(process.cwd(), opts.config);
+    .action(async (opts: { holder?: string; json?: boolean; config?: string }, cmd: Command) => {
+      const globals = cmd.optsWithGlobals<{ config?: string }>();
+      const loaded = await loadConfig(process.cwd(), opts.config ?? globals.config);
       const locks = deps.createLockProvider(loaded.config);
       const report = await getPreviewStatus(loaded.config, locks, {
         holder: opts.holder,

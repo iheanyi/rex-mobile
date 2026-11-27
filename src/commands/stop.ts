@@ -34,6 +34,7 @@ export function registerStopCommand(program: Command, _deps: CommandDeps): void 
     .action(async (
       platformArg: string | undefined,
       opts: { holder?: string; device?: string; config?: string },
+      cmd: Command,
     ) => {
       if (
         platformArg &&
@@ -44,7 +45,8 @@ export function registerStopCommand(program: Command, _deps: CommandDeps): void 
         throw new Error(`Invalid platform "${platformArg}": expected ios, android, or all.`);
       }
 
-      const loaded = await loadConfig(process.cwd(), opts.config);
+      const globals = cmd.optsWithGlobals<{ config?: string }>();
+      const loaded = await loadConfig(process.cwd(), opts.config ?? globals.config);
       const messages = await stopPreviews(loaded.config, {
         platform: platformArg === 'ios' || platformArg === 'android' ? platformArg : undefined,
         all: !platformArg || platformArg === 'all',

@@ -30,8 +30,10 @@ export function registerOpenCommand(program: Command, deps: CommandDeps): void {
           label?: string;
           json?: boolean;
         },
+        cmd: Command,
       ) => {
-        const loaded = await loadConfig(process.cwd());
+        const globals = cmd.optsWithGlobals<{ config?: string }>();
+        const loaded = await loadConfig(process.cwd(), globals.config);
         let split: SplitDirection | undefined;
         if (opts.split !== undefined) {
           split = SplitDirectionSchema.parse(opts.split);

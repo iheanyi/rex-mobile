@@ -15,9 +15,11 @@ export function registerWorkspaceCommand(program: Command, _deps: CommandDeps): 
       async (
         session: string | undefined,
         opts: { cwd?: string; dryRun?: boolean; json?: boolean },
+        cmd: Command,
       ) => {
         const cwd = path.resolve(opts.cwd ?? process.cwd());
-        const loaded = await loadConfig(cwd);
+        const globals = cmd.optsWithGlobals<{ config?: string }>();
+        const loaded = await loadConfig(cwd, globals.config);
         const sessionName =
           session ?? loaded.config.viewport.rexSession ?? loaded.config.sessionName ?? 'rex-mobile';
 
