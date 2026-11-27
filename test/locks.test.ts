@@ -388,6 +388,7 @@ case "$cmd" in
     echo "mac-devices-2: held by ios-worker for 3 min (7 min left)"
     echo "mac-devices-3: held by old-worker for 12 min (expired)"
     echo "queue: mac-devices: free"
+    echo "  next in line: 0 ahead, starts in about 0 min"
     exit 0
     ;;
 esac

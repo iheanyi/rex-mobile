@@ -476,7 +476,14 @@ export class ExternalLockProvider implements LockProvider {
       const statuses: LockStatus[] = [];
       for (const line of raw.split(/\r?\n/)) {
         const clean = line.trim();
-        if (!clean || /^queue:/i.test(clean)) continue;
+        if (
+          !clean ||
+          /^queue:/i.test(clean) ||
+          /^next in line:/i.test(clean) ||
+          /^waiting\s+#\d+:/i.test(clean)
+        ) {
+          continue;
+        }
         const targetMatch = clean.match(/^([^:]+):/);
         const targetName = targetMatch?.[1]?.trim() ?? `${GATE_TARGET}-${statuses.length + 1}`;
         const parsed = parseExternalLockStatus(targetName, clean);
