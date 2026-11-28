@@ -753,6 +753,20 @@ export class BuiltinLockProvider implements LockProvider {
     };
   }
 
+  async nextWaiter(target: string): Promise<string | null> {
+    validateTarget(target);
+    const waiters = await this.listWaiters(target);
+    return waiters[0]?.holder ?? null;
+  }
+
+  async nextSlotWaiter(): Promise<string | null> {
+    const gateMeta = await this.readLockMeta(GATE_TARGET);
+    if (gateMeta && !this.isMetaAbandoned(gateMeta)) {
+      return gateMeta.holder;
+    }
+    return this.nextWaiter(GATE_TARGET);
+  }
+
   async slotStatus(): Promise<LockStatus[]> {
     const count = this.slotCount();
     const statuses: LockStatus[] = [];

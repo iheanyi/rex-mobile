@@ -172,7 +172,7 @@ describe('CLI & SDK end-to-end', () => {
 
     const verRes = await runCli(['--version'], { cwd: root, env });
     expect(verRes.exitCode).toBe(0);
-    expect(verRes.stdout.trim()).toBe('0.2.0');
+    expect(verRes.stdout.trim()).toBe('0.3.0');
 
     const helpRes = await runCli(['--help'], { cwd: root, env });
     expect(helpRes.exitCode).toBe(0);

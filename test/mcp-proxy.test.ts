@@ -286,11 +286,16 @@ rl.on('line', (line) => {
       try {
         const initResp = await client.request(1, 'initialize', { protocolVersion: '2024-11-05' });
         expect((initResp.result as { serverInfo: { name: string } }).serverInfo.name).toBe(
-          'mock-serve-avd',
+          'rex-mobile-android',
         );
 
         const listResp = await client.request(2, 'tools/list');
-        expect((listResp.result as { tools: unknown[] }).tools).toHaveLength(2);
+        const listedNames = (listResp.result as { tools: Array<{ name: string }> }).tools.map(
+          (t) => t.name,
+        );
+        expect(listedNames).toEqual(
+          expect.arrayContaining(['ui_tree', 'tap', 'lock_status', 'lock_acquire', 'lock_renew', 'lock_release']),
+        );
 
         // Read-only tools succeed without lock
         const uiTreeResp = await client.request(3, 'tools/call', { name: 'ui_tree', arguments: {} });
@@ -691,6 +696,122 @@ rl.on('line', (line) => {
       } finally {
         clientUnlocked.close();
         await proxyUnlocked.stop();
+      }
+    });
+
+    it('supports lock tools and per-call holder override while stripping holder before forwarding', async () => {
+      const dir = await makeTempDir();
+      const { scriptPath, logPath } = await createMockServeAvd(dir);
+      const config = await makeConfig(dir, {
+        android: {
+          port: 3210,
+          defaultDevice: 'husky',
+          blockedDevices: ['grizzly'],
+          codec: 'auto',
+        },
+      });
+      const heldTargets = new Map<string, string>();
+      const locks: LockProvider = {
+        kind: 'builtin',
+        acquire: async (opts) => {
+          heldTargets.set(opts.target, opts.holder);
+          return { target: opts.target, holder: opts.holder, acquired: true, ttlMinutes: 10 };
+        },
+        release: async (target, holder) => {
+          if (heldTargets.get(target) !== holder) return false;
+          heldTargets.delete(target);
+          return true;
+        },
+        renew: async (target, holder) => heldTargets.get(target) === holder,
+        check: async (target, holder) => ({
+          ok: heldTargets.get(target) === holder,
+          target,
+          holder,
+          reason: heldTargets.get(target) === holder ? undefined : `${target} not held by ${holder}`,
+        }),
+        status: async (target) => ({
+          target,
+          locked: heldTargets.has(target),
+          holder: heldTargets.get(target) ?? null,
+          heldSeconds: 0,
+          ttlSeconds: 600,
+          remainingSeconds: 600,
+          expired: false,
+          waiters: [],
+        }),
+        acquireSlot: async (opts) => ({
+          target: 'mac-devices',
+          holder: opts.holder,
+          acquired: true,
+          slots: [1],
+          ttlMinutes: 10,
+        }),
+        releaseSlot: async () => true,
+        renewSlot: async () => true,
+        checkSlot: async (holder) => ({ ok: false, target: 'mac-devices', holder }),
+        slotsOf: async () => [],
+        slotStatus: async () => [],
+      };
+
+      const client = new JsonRpcTestClient();
+      const proxy = new AndroidMcpProxy({
+        config,
+        locks,
+        holder: 'default-agent',
+        device: 'husky',
+        resolveDeviceCodename: async () => 'husky',
+        ...client.streams,
+        childCommand: process.execPath,
+        childArgs: [scriptPath],
+        spawnFn: (cmd, args) =>
+          spawn(cmd, args, {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: { ...process.env, MOCK_MCP_LOG: logPath },
+          }),
+      });
+
+      await proxy.start();
+      try {
+        const acqResp = await client.request(1, 'tools/call', {
+          name: 'lock_acquire',
+          arguments: { device: 'husky', holder: 'pr-99' },
+        });
+        expect((acqResp.result as { isError?: boolean }).isError).toBeUndefined();
+
+        // default-agent cannot drive while pr-99 holds husky
+        const denied = await client.request(2, 'tools/call', {
+          name: 'tap',
+          arguments: { x: 0.5, y: 0.5 },
+        });
+        expect((denied.error as { code: number }).code).toBe(MCP_GUARD_ERROR_CODE);
+
+        // pr-99 can drive, and `holder` is stripped before forwarding to serve-avd
+        const allowed = await client.request(3, 'tools/call', {
+          name: 'tap',
+          arguments: { x: 0.5, y: 0.5, holder: 'pr-99' },
+        });
+        expect((allowed.result as { content: Array<{ text: string }> }).content[0]?.text).toBe(
+          'executed:tap',
+        );
+
+        const forwarded = await readForwardedCalls(logPath);
+        expect(forwarded).toEqual([{ name: 'tap', args: { x: 0.5, y: 0.5 } }]);
+
+        // Blocked device rejected by lock_acquire too
+        const blockedAcq = await client.request(4, 'tools/call', {
+          name: 'lock_acquire',
+          arguments: { device: 'grizzly', holder: 'pr-99' },
+        });
+        expect((blockedAcq.result as { isError?: boolean }).isError).toBe(true);
+
+        const relResp = await client.request(5, 'tools/call', {
+          name: 'lock_release',
+          arguments: { device: 'husky', holder: 'pr-99' },
+        });
+        expect((relResp.result as { isError?: boolean }).isError).toBeUndefined();
+      } finally {
+        client.close();
+        await proxy.stop();
       }
     });
   });

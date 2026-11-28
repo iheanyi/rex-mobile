@@ -1,6 +1,6 @@
 {
   "name": "rex-mobile",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Multi-agent-safe, terminal-native mobile testing and live preview stack",
   "type": "module",
   "engines": {

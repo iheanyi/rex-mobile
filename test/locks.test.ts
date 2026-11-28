@@ -320,4 +320,57 @@ describe('locks (builtin, slot pool, CLI)', () => {
     await program.parseAsync(['lock', 'slot', 'release', 'slot-cli'], { from: 'user' });
     expect(await provider.slotsOf('slot-cli')).toEqual([]);
   });
+
+  it('supports --pid, --hold-seconds, lock next, slot next, and lock run', async () => {
+    const lockDir = await makeTempDir();
+    process.env.REX_MOBILE_LOCK_DIR = lockDir;
+    const config = await makeConfig(lockDir);
+    const provider = createLockProvider(config);
+
+    const program = new Command();
+    program.option('--config <path>');
+    registerLockCommand(program, { createLockProvider });
+
+    // --pid and --hold-seconds on lock take
+    await program.parseAsync(
+      ['lock', 'take', 'build-ios', 'builder-1', '--pid', String(process.pid), '--hold-seconds', '5400'],
+      { from: 'user' },
+    );
+    const st = await provider.status('build-ios');
+    expect(st.locked).toBe(true);
+    expect(st.pid).toBe(process.pid);
+    expect(st.ttlSeconds).toBe(5400);
+
+    // Queue a waiter and verify nextWaiter
+    const waiterPromise = provider.acquire({ target: 'build-ios', holder: 'builder-2', waitMinutes: 0.2 });
+    await sleep(40);
+    expect(await provider.nextWaiter?.('build-ios')).toBe('builder-2');
+
+    await provider.release('build-ios', 'builder-1');
+    const waited = await waiterPromise;
+    expect(waited.acquired).toBe(true);
+    expect(await provider.nextWaiter?.('build-ios')).toBeNull();
+    await provider.release('build-ios', 'builder-2');
+
+    // --pid and --hold-seconds on lock slot take + nextSlotWaiter
+    await program.parseAsync(
+      ['lock', 'slot', 'take', 'ios-test-1', '--no-wait', '--pid', String(process.pid), '--hold-seconds', '3600'],
+      { from: 'user' },
+    );
+    const slotStatuses = await provider.slotStatus();
+    expect(slotStatuses[0]?.holder).toBe('ios-test-1');
+    expect(slotStatuses[0]?.pid).toBe(process.pid);
+    expect(slotStatuses[0]?.ttlSeconds).toBe(3600);
+    expect(await provider.nextSlotWaiter?.()).toBeNull();
+    await provider.releaseSlot('ios-test-1');
+
+    // lock run acquires, executes command, and releases on exit
+    process.exitCode = 0;
+    await program.parseAsync(
+      ['lock', 'run', 'husky', 'runner-1', '--ttl', '5', '--', process.execPath, '-e', 'process.exit(0)'],
+      { from: 'user' },
+    );
+    expect(process.exitCode).toBe(0);
+    expect((await provider.status('husky')).locked).toBe(false);
+  });
 });

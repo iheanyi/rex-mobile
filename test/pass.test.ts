@@ -230,7 +230,7 @@ describe('pass envelope (pass.json, steps.log, earlier set-aside, display preset
       cwd: root,
       exec: async (cmd, args) => {
         const joined = `${cmd} ${args.join(' ')}`;
-        if (joined.includes('wm ')) {
+        if (joined.includes('wm size') || joined.includes('wm density')) {
           wmCalls.push(joined);
         }
         if (cmd === 'adb' && args.includes('getprop ro.product.device')) {
@@ -265,7 +265,7 @@ describe('pass envelope (pass.json, steps.log, earlier set-aside, display preset
       cwd: root,
       exec: async (cmd, args) => {
         const joined = `${cmd} ${args.join(' ')}`;
-        if (joined.includes('wm ')) {
+        if (joined.includes('wm size') || joined.includes('wm density')) {
           wmCalls.push(joined);
         }
         if (cmd === 'adb' && args.includes('getprop ro.product.device')) {
@@ -428,5 +428,53 @@ describe('pass envelope (pass.json, steps.log, earlier set-aside, display preset
     const manifest = JSON.parse(await readFile(path.join(outDir, 'pass.json'), 'utf8'));
     expect(manifest.task).toBe('cli-pass');
     expect(manifest.notes).toEqual(['CLI check ok']);
+  });
+
+  it('runs ios.spinCheck on endPass and fails if spins or missing recordings are detected', async () => {
+    const root = await makeTempDir();
+    const lockDir = path.join(root, 'locks');
+    const outDir = path.join(root, 'spin-evidence');
+    await mkdir(lockDir, { recursive: true });
+    const config = await makeConfig(lockDir, {
+      ios: {
+        bundleId: 'com.example.app',
+        spinCheck: {
+          subsystem: 'com.example.app',
+          category: 'Performance',
+          message: 'Main thread spinning',
+        },
+      },
+    });
+    const lockProvider = createLockProvider(config);
+
+    await startPass(
+      config,
+      { task: 'spin-task', platform: 'ios', device: 'SIM-1', out: outDir, noRecord: true, allowUnlocked: true },
+      {
+        lockProvider,
+        cwd: root,
+        exec: async () => okResult(''),
+      },
+    );
+
+    await expect(
+      endPass(
+        config,
+        { task: 'spin-task', out: outDir },
+        {
+          lockProvider,
+          cwd: root,
+          exec: async (cmd, args) => {
+            if (cmd === 'xcrun' && args.includes('log')) {
+              return okResult('2026-11-28 16:00:01 Main thread spinning for 2.1s\n');
+            }
+            return okResult('');
+          },
+        },
+      ),
+    ).rejects.toThrow(/main-thread spin/);
+
+    const passJson = JSON.parse(await readFile(path.join(outDir, 'pass.json'), 'utf8'));
+    expect(passJson.main_thread_spins).toEqual(['2026-11-28 16:00:01 Main thread spinning for 2.1s']);
   });
 });

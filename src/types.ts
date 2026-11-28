@@ -176,12 +176,14 @@ export interface LockProvider {
   renew(target: string, holder: string, minutes?: number): Promise<boolean>;
   check(target: string, holder: string): Promise<LockCheckResult>;
   status(target: string): Promise<LockStatus>;
+  nextWaiter?(target: string): Promise<string | null>;
   acquireSlot(opts: SlotAcquireOptions): Promise<LockAcquireResult>;
   releaseSlot(holder: string): Promise<boolean>;
   renewSlot(holder: string, minutes?: number): Promise<boolean>;
   checkSlot(holder: string): Promise<LockCheckResult>;
   slotsOf(holder: string): Promise<number[]>;
   slotStatus(): Promise<LockStatus[]>;
+  nextSlotWaiter?(): Promise<string | null>;
 }
 
 // ---- Runtime & Previews ----

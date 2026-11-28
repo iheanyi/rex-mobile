@@ -37,7 +37,7 @@ Prerequisites on macOS/Linux:
 | `rex-mobile init` | Detect project type (`expo`, `react-native`, `flutter`, `kmp`, `native-ios`, `native-android`) and write `.rex-mobile.json` |
 | `rex-mobile doctor [--fix] [--json]` | Check control plane (`serve-sim`, `serve-avd`, `ffmpeg`), platform SDKs (`adb`, `xcrun`), and optional viewports (`rex`, `terminal-browser`) |
 | `rex-mobile workspace [session] [--dry-run]` | Create an idempotent 3-window / 7-block Rex session (`code`, `devices`, `monitor`) |
-| `rex-mobile lock take\|wait\|release\|renew\|check\|status` | Acquire, queue, renew, or inspect device & Simulator slot locks |
+| `rex-mobile lock take\|wait\|run\|release\|renew\|check\|next\|status` | Acquire, FIFO-queue, run a command under a lock (`--pid`/`--hold-seconds`), inspect queues, or manage Simulator slots |
 | `rex-mobile start ios\|android\|both [options]` | Start lock-checked `serve-sim` / `serve-avd` live previews on deterministic ports |
 | `rex-mobile stop [ios\|android] [--holder <h>] [--all]` | Stop running preview processes and clean up state files |
 | `rex-mobile status [--holder <h>] [--json]` | Show active previews, locks, and Simulator slot status |
@@ -110,18 +110,19 @@ Configure your MCP client (Claude Desktop, Cursor, Codex, Antigravity) with both
   "mcpServers": {
     "rex-mobile-ios": {
       "command": "npx",
-      "args": ["rex-mobile", "mcp", "ios", "--holder", "claude-desktop"]
+      "args": ["rex-mobile", "mcp", "ios"]
     },
     "rex-mobile-android": {
       "command": "npx",
-      "args": ["rex-mobile", "mcp", "android", "--holder", "claude-desktop"]
+      "args": ["rex-mobile", "mcp", "android"]
     }
   }
 }
 ```
 
-- **iOS (`rex-mobile mcp ios`)**: Native stdio MCP server wrapping `serve-sim` + `xcrun simctl`. Read-only tools (`list_devices`, `screenshot`, `ui_tree`, `find`, `foreground`, `event_log`, `get_ui`, `permissions` list) run without a lock; mutating tools (`tap` by `@eN` ref, label, or normalized `x,y`, `swipe`, `gesture`, `type_text`, `press_button`, `rotate`, `launch_app`, `terminate_app`, `open_url`, `set_ui`, `permissions`, `ca_debug`, `memory_warning`) require an active Simulator slot lock or return JSON-RPC `-32001`.
-- **Android (`rex-mobile mcp android` / `rex-mobile mcp`)**: Lock-checked stdio proxy wrapping `serve-avd mcp`. Read-only tools (`screenshot`, `ui_tree`, `find`, `wait_for`, `foreground`, `event_log`, `list_apps`, `list_devices`, and `snapshot` with `op: "list"`) pass through without holding a lock (unless the target is in `android.blockedDevices`); mutating tools verify `blockedDevices`, `allowedAvds`, and the active lock before forwarding, returning JSON-RPC `-32001` when unlocked.
+- **Multi-agent & single-agent friendly**: Both servers expose built-in lock tools (`lock_status`, `lock_acquire`, `lock_renew`, `lock_release`) and accept an optional per-call `holder` parameter on every tool (defaulting to `--holder`, `$REX_MOBILE_HOLDER`, `$USER`, or `agent`). That lets a single global MCP setup work both for solo sessions (including Claude Desktop with no terminal) and for parallel agents/worktrees passing distinct task holders.
+- **iOS (`rex-mobile mcp ios`, serverInfo `rex-mobile-ios`)**: Native stdio MCP server wrapping `serve-sim` + `xcrun simctl`. Read-only tools (`list_devices`, `screenshot`, `ui_tree`, `find`, `foreground`, `event_log`, `get_ui`, `permissions` list, `lock_status`) run without a lock; mutating tools (`tap` by `@eN` ref, label, or normalized `x,y`, `swipe`, `gesture`, `type_text`, `press_button`, `rotate`, `launch_app`, `terminate_app`, `open_url`, `set_ui`, `permissions`, `ca_debug`, `memory_warning`) require an active Simulator slot lock or return JSON-RPC `-32001`.
+- **Android (`rex-mobile mcp android` / `rex-mobile mcp`, serverInfo `rex-mobile-android`)**: Lock-checked stdio proxy wrapping `serve-avd mcp`. Read-only tools (`screenshot`, `ui_tree`, `find`, `wait_for`, `foreground`, `event_log`, `list_apps`, `list_devices`, `lock_status`, and `snapshot` with `op: "list"`) pass through without holding a lock (unless the target is in `android.blockedDevices`); mutating tools verify `blockedDevices`, `allowedAvds`, and the active lock before forwarding, returning JSON-RPC `-32001` when unlocked.
 
 ## Configuration Reference
 

@@ -18,6 +18,14 @@ export const IOS_MCP_READ_ONLY_TOOLS = new Set<string>([
   'foreground',
   'event_log',
   'get_ui',
+  'lock_status',
+]);
+
+export const IOS_MCP_LOCK_TOOLS = new Set<string>([
+  'lock_status',
+  'lock_acquire',
+  'lock_renew',
+  'lock_release',
 ]);
 
 export const IOS_MCP_MUTATING_TOOLS = new Set<string>([
@@ -408,7 +416,72 @@ const IOS_MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
-];
+  {
+    name: 'lock_status',
+    description:
+      'Inspect all iOS Simulator slot locks, current holders, remaining TTLs, and queued waiters (read-only).',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'lock_acquire',
+    description:
+      'Acquire an iOS Simulator slot lock (or all slots with exclusive=true) for a holder so mutating tools are allowed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        exclusive: {
+          type: 'boolean',
+          description: 'Acquire every Simulator slot exclusively (default false).',
+        },
+        ttlMinutes: {
+          type: 'number',
+          description: 'Lock TTL in minutes (defaults to config locks.defaultTtlMinutes).',
+        },
+        waitSeconds: {
+          type: 'number',
+          description: 'Optional seconds to wait if busy (0..30, default 0 for immediate fail).',
+        },
+      },
+    },
+  },
+  {
+    name: 'lock_renew',
+    description: 'Extend the TTL of Simulator slot lock(s) currently held by this holder (when no waiter is queued).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        minutes: {
+          type: 'number',
+          description: 'Additional minutes to extend (defaults to config locks.defaultTtlMinutes).',
+        },
+      },
+    },
+  },
+  {
+    name: 'lock_release',
+    description: 'Release all Simulator slot lock(s) held by this holder.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+].map((tool) => ({
+  ...tool,
+  inputSchema: {
+    ...tool.inputSchema,
+    properties: {
+      ...((tool.inputSchema.properties as Record<string, unknown> | undefined) ?? {}),
+      holder: {
+        type: 'string',
+        description:
+          'Optional lock holder identity override for this call (defaults to server --holder). Use a unique task/branch name when multiple agents share one MCP server.',
+      },
+    },
+  },
+}));
 
 function defaultExecBinary(cmd: string, args: string[], opts?: ExecOptions): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
@@ -624,27 +697,39 @@ export class IosMcpServer {
     }
   }
 
-  private async resolveTargetUdid(explicitDevice?: string): Promise<string> {
+  private resolveHolder(args?: Record<string, unknown>): string {
+    if (args && typeof args.holder === 'string' && args.holder.trim()) {
+      return args.holder.trim();
+    }
+    return this.options.holder;
+  }
+
+  private async resolveTargetUdid(explicitDevice?: string, holder?: string): Promise<string> {
     const requested = explicitDevice?.trim() || this.options.udid?.trim();
     if (requested) {
       return resolveIosUdid(this.options.config, null, requested);
     }
 
+    const effectiveHolder = holder ?? this.options.holder;
     const stateDir = getStateDir(this.options.config.locks.dir);
     const previews = await loadPreviewStates(stateDir);
     const activeForHolder = previews.find(
-      (p) => p.platform === 'ios' && p.holder === this.options.holder && p.device,
+      (p) => p.platform === 'ios' && p.holder === effectiveHolder && p.device,
     );
     if (activeForHolder) {
       return activeForHolder.device;
     }
 
-    const slots = await this.options.locks.slotsOf(this.options.holder).catch(() => []);
+    const slots = await this.options.locks.slotsOf(effectiveHolder).catch(() => []);
     const primarySlot = slots.length > 0 ? slots[0]! : null;
     return resolveIosUdid(this.options.config, primarySlot);
   }
 
-  private async resolveServeSimBaseUrl(udid: string, explicitUrl?: string): Promise<string> {
+  private async resolveServeSimBaseUrl(
+    udid: string,
+    explicitUrl?: string,
+    holder?: string,
+  ): Promise<string> {
     const provided = explicitUrl?.trim() || this.options.previewUrl?.trim();
     if (provided) {
       return provided.replace(/\/+$/, '');
@@ -663,8 +748,9 @@ export class IosMcpServer {
       return previewMatch.url.replace(/\/+$/, '');
     }
 
+    const effectiveHolder = holder ?? this.options.holder;
     throw new Error(
-      `No running serve-sim preview found for Simulator "${udid}". Start one with \`rex-mobile start ios --holder ${this.options.holder}\` or pass --url.`,
+      `No running serve-sim preview found for Simulator "${udid}". Start one with \`rex-mobile start ios --holder ${effectiveHolder}\` or pass --url.`,
     );
   }
 
@@ -672,19 +758,24 @@ export class IosMcpServer {
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<GuardDecision> {
+    if (IOS_MCP_LOCK_TOOLS.has(toolName)) {
+      return { allowed: true };
+    }
+
     const mutating = isIosMutatingMcpTool(toolName, args, this.options.config);
     if (!mutating) {
       return { allowed: true };
     }
 
+    const effectiveHolder = this.resolveHolder(args);
     if (this.options.config.mcp.requireLock && !this.options.allowUnlocked) {
-      const slotCheck = await this.options.locks.checkSlot(this.options.holder);
+      const slotCheck = await this.options.locks.checkSlot(effectiveHolder);
       if (!slotCheck.ok) {
         const targetLabel = slotCheck.target || 'mac-devices';
         const detail = slotCheck.reason ? ` (${slotCheck.reason})` : '';
         return {
           allowed: false,
-          reason: `Simulator slot lock required for mutating iOS MCP tool "${toolName}" on "${targetLabel}" by holder "${this.options.holder}"${detail}. Run \`rex-mobile lock slot take ${this.options.holder}\` first.`,
+          reason: `Simulator slot lock required for mutating iOS MCP tool "${toolName}" on "${targetLabel}" by holder "${effectiveHolder}"${detail}. Call \`lock_acquire\` or run \`rex-mobile lock slot take ${effectiveHolder}\` first.`,
         };
       }
     }
@@ -692,8 +783,12 @@ export class IosMcpServer {
     return { allowed: true };
   }
 
-  private async fetchAxTree(udid: string, explicitUrl?: string): Promise<NormalizedIosAxTree> {
-    const baseUrl = await this.resolveServeSimBaseUrl(udid, explicitUrl);
+  private async fetchAxTree(
+    udid: string,
+    explicitUrl?: string,
+    holder?: string,
+  ): Promise<NormalizedIosAxTree> {
+    const baseUrl = await this.resolveServeSimBaseUrl(udid, explicitUrl, holder);
     const endpoint = `${baseUrl}/helper/${encodeURIComponent(udid)}/ax`;
     const response = await this.fetchFn(endpoint, {
       headers: { Accept: 'application/json' },
@@ -720,8 +815,62 @@ export class IosMcpServer {
   ): Promise<{ content: Array<Record<string, unknown>>; isError?: boolean }> {
     const explicitDevice = typeof args.device === 'string' ? args.device : undefined;
     const explicitUrl = typeof args.url === 'string' ? args.url : undefined;
+    const effectiveHolder = this.resolveHolder(args);
 
     switch (toolName) {
+      case 'lock_status': {
+        const slots = await this.options.locks.slotStatus();
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ slots }, null, 2) }],
+        };
+      }
+
+      case 'lock_acquire': {
+        const exclusive = Boolean(args.exclusive);
+        const ttlMinutes =
+          typeof args.ttlMinutes === 'number' && Number.isFinite(args.ttlMinutes)
+            ? Math.floor(args.ttlMinutes)
+            : undefined;
+        const waitSecondsRaw =
+          typeof args.waitSeconds === 'number' && Number.isFinite(args.waitSeconds)
+            ? Math.max(0, Math.min(30, args.waitSeconds))
+            : 0;
+        const res = await this.options.locks.acquireSlot({
+          holder: effectiveHolder,
+          exclusive,
+          ttlMinutes,
+          noWait: waitSecondsRaw === 0,
+          waitMinutes: waitSecondsRaw > 0 ? waitSecondsRaw / 60 : undefined,
+        });
+        return {
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          ...(res.acquired ? {} : { isError: true }),
+        };
+      }
+
+      case 'lock_renew': {
+        const minutes =
+          typeof args.minutes === 'number' && Number.isFinite(args.minutes)
+            ? Math.floor(args.minutes)
+            : undefined;
+        const renewed = await this.options.locks.renewSlot(effectiveHolder, minutes);
+        return {
+          content: [
+            { type: 'text', text: JSON.stringify({ holder: effectiveHolder, renewed }, null, 2) },
+          ],
+          ...(renewed ? {} : { isError: true }),
+        };
+      }
+
+      case 'lock_release': {
+        const released = await this.options.locks.releaseSlot(effectiveHolder);
+        return {
+          content: [
+            { type: 'text', text: JSON.stringify({ holder: effectiveHolder, released }, null, 2) },
+          ],
+        };
+      }
+
       case 'list_devices': {
         const bootedOnly = Boolean(args.bootedOnly);
         const [sims, running] = await Promise.all([
@@ -743,7 +892,7 @@ export class IosMcpServer {
       }
 
       case 'screenshot': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const xcrun = (await resolveBinary('xcrun'))?.path ?? 'xcrun';
         let png: Buffer;
         if (this.options.execBinaryFn) {
@@ -773,8 +922,8 @@ export class IosMcpServer {
       }
 
       case 'ui_tree': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
-        const tree = await this.fetchAxTree(udid, explicitUrl);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
+        const tree = await this.fetchAxTree(udid, explicitUrl, effectiveHolder);
         const limitRaw = typeof args.limit === 'number' ? args.limit : 150;
         const limit = Math.max(1, Math.min(500, Math.floor(limitRaw)));
         const elements = tree.elements.slice(0, limit);
@@ -799,8 +948,8 @@ export class IosMcpServer {
       }
 
       case 'find': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
-        const tree = await this.fetchAxTree(udid, explicitUrl);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
+        const tree = await this.fetchAxTree(udid, explicitUrl, effectiveHolder);
         const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
         const role = typeof args.role === 'string' ? args.role.trim().toLowerCase() : '';
         const matches = tree.elements.filter((el) => {
@@ -826,8 +975,8 @@ export class IosMcpServer {
       }
 
       case 'foreground': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
-        const baseUrl = await this.resolveServeSimBaseUrl(udid, explicitUrl);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
+        const baseUrl = await this.resolveServeSimBaseUrl(udid, explicitUrl, effectiveHolder);
         const response = await this.fetchFn(
           `${baseUrl}/helper/${encodeURIComponent(udid)}/foreground`,
           { headers: { Accept: 'application/json' } },
@@ -842,7 +991,7 @@ export class IosMcpServer {
       }
 
       case 'event_log': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const limit = typeof args.limit === 'number' && args.limit > 0 ? Math.floor(args.limit) : 25;
         const cmdArgs = ['event-log', '--json', '-n', String(limit), '-d', udid];
         if (explicitUrl || this.options.previewUrl) {
@@ -853,13 +1002,13 @@ export class IosMcpServer {
       }
 
       case 'get_ui': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const res = await this.runServeSim(['ui', 'status', '--json', '-d', udid]);
         return { content: [{ type: 'text', text: res.stdout.trim() }] };
       }
 
       case 'tap': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         let x: number | undefined = typeof args.x === 'number' ? args.x : undefined;
         let y: number | undefined = typeof args.y === 'number' ? args.y : undefined;
         let resolvedNote = '';
@@ -868,7 +1017,7 @@ export class IosMcpServer {
           const refKey = args.ref.trim().startsWith('@') ? args.ref.trim() : `@${args.ref.trim()}`;
           let cached = this.refCache.get(udid)?.get(refKey);
           if (!cached) {
-            await this.fetchAxTree(udid, explicitUrl);
+            await this.fetchAxTree(udid, explicitUrl, effectiveHolder);
             cached = this.refCache.get(udid)?.get(refKey);
           }
           if (!cached) {
@@ -879,7 +1028,7 @@ export class IosMcpServer {
           resolvedNote = ` (${refKey} "${cached.label || cached.id}")`;
         } else if (typeof args.label === 'string' && args.label.trim()) {
           const needle = args.label.trim().toLowerCase();
-          const tree = await this.fetchAxTree(udid, explicitUrl);
+          const tree = await this.fetchAxTree(udid, explicitUrl, effectiveHolder);
           const match = tree.elements.find(
             (el) =>
               el.label.toLowerCase().includes(needle) ||
@@ -915,7 +1064,7 @@ export class IosMcpServer {
       }
 
       case 'swipe': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const x1 = Number(args.x1);
         const y1 = Number(args.y1);
         const x2 = Number(args.x2);
@@ -967,7 +1116,7 @@ export class IosMcpServer {
       }
 
       case 'gesture': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const type = typeof args.type === 'string' ? args.type : '';
         const x = Number(args.x);
         const y = Number(args.y);
@@ -990,7 +1139,7 @@ export class IosMcpServer {
       }
 
       case 'type_text': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const text = typeof args.text === 'string' ? args.text : '';
         if (!text) {
           throw new Error('type_text requires non-empty text.');
@@ -1005,7 +1154,7 @@ export class IosMcpServer {
       }
 
       case 'press_button': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'home';
         const cmdArgs = ['button', name, '-d', udid];
         if (explicitUrl || this.options.previewUrl) {
@@ -1016,7 +1165,7 @@ export class IosMcpServer {
       }
 
       case 'rotate': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const orientation = typeof args.orientation === 'string' ? args.orientation : '';
         if (!orientation) {
           throw new Error('rotate requires orientation.');
@@ -1030,7 +1179,7 @@ export class IosMcpServer {
       }
 
       case 'launch_app': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const bundleId =
           (typeof args.bundleId === 'string' && args.bundleId.trim()) ||
           this.options.config.ios.bundleId;
@@ -1047,7 +1196,7 @@ export class IosMcpServer {
       }
 
       case 'terminate_app': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const bundleId =
           (typeof args.bundleId === 'string' && args.bundleId.trim()) ||
           this.options.config.ios.bundleId;
@@ -1059,7 +1208,7 @@ export class IosMcpServer {
       }
 
       case 'open_url': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const targetUrl = typeof args.url === 'string' ? args.url.trim() : '';
         if (!targetUrl) {
           throw new Error('open_url requires url.');
@@ -1069,7 +1218,7 @@ export class IosMcpServer {
       }
 
       case 'set_ui': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const option = typeof args.option === 'string' ? args.option.trim() : '';
         const value = typeof args.value === 'string' ? args.value.trim() : '';
         if (!option || !value) {
@@ -1082,7 +1231,7 @@ export class IosMcpServer {
       }
 
       case 'permissions': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const action = typeof args.action === 'string' ? args.action.trim() : '';
         const permission = typeof args.permission === 'string' ? args.permission.trim() : '';
         const bundleId =
@@ -1109,7 +1258,7 @@ export class IosMcpServer {
       }
 
       case 'ca_debug': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const option = typeof args.option === 'string' ? args.option.trim() : '';
         const state = typeof args.state === 'string' ? args.state.trim() : '';
         if (!option || !state) {
@@ -1124,7 +1273,7 @@ export class IosMcpServer {
       }
 
       case 'memory_warning': {
-        const udid = await this.resolveTargetUdid(explicitDevice);
+        const udid = await this.resolveTargetUdid(explicitDevice, effectiveHolder);
         const cmdArgs = ['memory-warning', '-d', udid];
         if (explicitUrl || this.options.previewUrl) {
           cmdArgs.push('--url', explicitUrl ?? this.options.previewUrl!);
@@ -1166,7 +1315,7 @@ export class IosMcpServer {
           },
           serverInfo: {
             name: 'rex-mobile-ios',
-            version: '0.2.0',
+            version: '0.3.0',
           },
         },
       });

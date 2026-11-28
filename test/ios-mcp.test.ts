@@ -330,4 +330,93 @@ describe('iOS MCP server (serve-sim + simctl)', () => {
     // launch_app uses default config ios.bundleId
     expect(execCalls.at(-1)?.args).toEqual(['simctl', 'launch', 'SIM-UDID-1', 'com.example.app']);
   });
+
+  it('supports built-in lock tools and per-call holder override for multi-agent isolation', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const heldBy = new Set<string>();
+    const execCalls: Array<{ cmd: string; args: string[] }> = [];
+
+    const locks: LockProvider = {
+      kind: 'builtin',
+      acquire: async () => ({ acquired: true, target: 'x', holder: 'h', ttlMinutes: 10 }),
+      release: async () => true,
+      renew: async () => true,
+      check: async (target, holder) => ({ ok: heldBy.has(holder), target, holder }),
+      status: async (target) => ({
+        target,
+        locked: false,
+        holder: null,
+        heldSeconds: 0,
+        ttlSeconds: null,
+        remainingSeconds: null,
+        expired: false,
+        waiters: [],
+      }),
+      acquireSlot: async (opts) => {
+        heldBy.add(opts.holder);
+        return { target: 'mac-devices', holder: opts.holder, acquired: true, slots: [1], ttlMinutes: 10 };
+      },
+      releaseSlot: async (holder) => heldBy.delete(holder),
+      renewSlot: async (holder) => heldBy.has(holder),
+      checkSlot: async (holder) => ({
+        ok: heldBy.has(holder),
+        target: 'mac-devices-1',
+        holder,
+        slots: heldBy.has(holder) ? [1] : [],
+        reason: heldBy.has(holder) ? undefined : `${holder} has no Simulator slot`,
+      }),
+      slotsOf: async (holder) => (heldBy.has(holder) ? [1] : []),
+      slotStatus: async () => [
+        {
+          target: 'mac-devices-1',
+          locked: heldBy.size > 0,
+          holder: [...heldBy][0] ?? null,
+          heldSeconds: 0,
+          ttlSeconds: 600,
+          remainingSeconds: 600,
+          expired: false,
+          waiters: [],
+        },
+      ],
+    };
+
+    const server = new IosMcpServer({
+      config: makeConfig(),
+      locks,
+      holder: 'default-agent',
+      udid: 'SIM-UDID-1',
+      previewUrl: 'http://127.0.0.1:3201',
+      input,
+      output,
+      execFn: async (cmd, args): Promise<ExecResult> => {
+        execCalls.push({ cmd, args });
+        return { stdout: 'ok', stderr: '', exitCode: 0, signal: null, timedOut: false };
+      },
+    });
+
+    const responses = await rpcRoundTrip(
+      server,
+      input,
+      output,
+      [
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'lock_acquire', arguments: { holder: 'pr-42' } } },
+        // default-agent does NOT hold the slot, so tap without holder is blocked
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tap', arguments: { x: 0.5, y: 0.5 } } },
+        // pr-42 holds the slot, so tap with holder="pr-42" succeeds
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'tap', arguments: { x: 0.5, y: 0.5, holder: 'pr-42' } } },
+        { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'lock_release', arguments: { holder: 'pr-42' } } },
+        // After release, pr-42 is blocked again
+        { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'tap', arguments: { x: 0.5, y: 0.5, holder: 'pr-42' } } },
+      ],
+      5,
+    );
+
+    expect((responses[0]?.result as { isError?: boolean }).isError).toBeUndefined();
+    expect((responses[1]?.error as { code: number }).code).toBe(MCP_GUARD_ERROR_CODE);
+    expect((responses[2]?.result as { isError?: boolean }).isError).toBeUndefined();
+    expect((responses[3]?.result as { isError?: boolean }).isError).toBeUndefined();
+    expect((responses[4]?.error as { code: number }).code).toBe(MCP_GUARD_ERROR_CODE);
+    expect(execCalls).toHaveLength(1);
+  });
 });

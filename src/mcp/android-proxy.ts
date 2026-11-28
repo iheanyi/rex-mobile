@@ -13,7 +13,98 @@ export const DEFAULT_READ_ONLY_TOOLS = new Set<string>([
   'event_log',
   'list_apps',
   'list_devices',
+  'lock_status',
 ]);
+
+export const ANDROID_MCP_LOCK_TOOLS = new Set<string>([
+  'lock_status',
+  'lock_acquire',
+  'lock_renew',
+  'lock_release',
+]);
+
+const HOLDER_PROPERTY_SCHEMA = {
+  type: 'string',
+  description:
+    'Optional lock holder identity override for this call (defaults to server --holder). Use a unique task/branch name when multiple agents share one MCP server.',
+};
+
+const ANDROID_LOCK_TOOL_DEFINITIONS = [
+  {
+    name: 'lock_status',
+    description:
+      'Inspect Android device locks and emulator/Simulator slot locks (holders, remaining TTLs, waiters). Read-only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        device: {
+          type: 'string',
+          description: 'Optional Android device serial, codename, or named lock to inspect.',
+        },
+        holder: HOLDER_PROPERTY_SCHEMA,
+      },
+    },
+  },
+  {
+    name: 'lock_acquire',
+    description:
+      'Acquire a lock on an Android physical device (or an emulator slot for emulator-*) so mutating tools are allowed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        device: {
+          type: 'string',
+          description: 'Target Android device serial/codename or emulator serial (defaults to configured device or slot).',
+        },
+        exclusive: {
+          type: 'boolean',
+          description: 'For emulators, acquire all slots exclusively (default false).',
+        },
+        ttlMinutes: {
+          type: 'number',
+          description: 'Lock TTL in minutes (defaults to config locks.defaultTtlMinutes).',
+        },
+        waitSeconds: {
+          type: 'number',
+          description: 'Optional seconds to wait if busy (0..30, default 0 for immediate fail).',
+        },
+        holder: HOLDER_PROPERTY_SCHEMA,
+      },
+    },
+  },
+  {
+    name: 'lock_renew',
+    description: 'Extend the TTL of a held Android device lock or emulator slot lock (when no waiter is queued).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        device: {
+          type: 'string',
+          description: 'Target Android device serial/codename or emulator serial.',
+        },
+        minutes: {
+          type: 'number',
+          description: 'Additional minutes to extend (defaults to config locks.defaultTtlMinutes).',
+        },
+        holder: HOLDER_PROPERTY_SCHEMA,
+      },
+    },
+  },
+  {
+    name: 'lock_release',
+    description: 'Release a held Android device lock or emulator slot lock owned by this holder.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        device: {
+          type: 'string',
+          description: 'Target Android device serial/codename or emulator serial.',
+        },
+        holder: HOLDER_PROPERTY_SCHEMA,
+      },
+    },
+  },
+];
 
 export const DEFAULT_MUTATING_TOOLS = new Set<string>([
   // CLI-named actions
@@ -183,6 +274,8 @@ export class AndroidMcpProxy {
   private started = false;
   private stopped = false;
   private exitPromise: Promise<number> | null = null;
+  private readonly initRequestIds = new Set<string | number>();
+  private readonly listToolsRequestIds = new Set<string | number>();
 
   constructor(options: AndroidMcpProxyOptions) {
     this.options = options;
@@ -287,8 +380,18 @@ export class AndroidMcpProxy {
     return null;
   }
 
-  private async checkLockForTarget(target: string | undefined): Promise<LockCheckResult> {
-    const { locks, holder } = this.options;
+  private resolveHolder(args?: Record<string, unknown>): string {
+    if (args && typeof args.holder === 'string' && args.holder.trim()) {
+      return args.holder.trim();
+    }
+    return this.options.holder;
+  }
+
+  private async checkLockForTarget(
+    target: string | undefined,
+    holder: string,
+  ): Promise<LockCheckResult> {
+    const { locks } = this.options;
     if (!target || target.startsWith('emulator-')) {
       return locks.checkSlot(holder);
     }
@@ -309,10 +412,150 @@ export class AndroidMcpProxy {
     return direct;
   }
 
+  private async resolveLockTarget(device?: string): Promise<{ isSlot: boolean; target: string }> {
+    const raw = device?.trim() || this.options.device?.trim() || this.options.config.android.defaultDevice?.trim();
+    if (!raw || raw.startsWith('emulator-')) {
+      return { isSlot: true, target: raw || 'mac-devices' };
+    }
+    const codename = await this.resolveDeviceCodename(raw);
+    return { isSlot: false, target: codename ?? raw };
+  }
+
+  private async executeLockTool(
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<{ content: Array<Record<string, unknown>>; isError?: boolean }> {
+    const effectiveHolder = this.resolveHolder(args);
+    const callDevice =
+      typeof args.device === 'string' && args.device.trim()
+        ? args.device.trim()
+        : this.options.device ?? this.options.config.android.defaultDevice;
+
+    switch (toolName) {
+      case 'lock_status': {
+        if (typeof args.device === 'string' && args.device.trim()) {
+          const { isSlot, target } = await this.resolveLockTarget(args.device.trim());
+          if (isSlot) {
+            const slots = await this.options.locks.slotStatus();
+            return { content: [{ type: 'text', text: JSON.stringify({ slots }, null, 2) }] };
+          }
+          const st = await this.options.locks.status(target);
+          return { content: [{ type: 'text', text: JSON.stringify(st, null, 2) }] };
+        }
+        const targets = new Set<string>(this.options.config.locks.namedLocks ?? []);
+        if (callDevice && !callDevice.startsWith('emulator-')) {
+          const { target } = await this.resolveLockTarget(callDevice);
+          targets.add(target);
+        }
+        const locks = [];
+        for (const t of targets) {
+          locks.push(await this.options.locks.status(t));
+        }
+        const slots = await this.options.locks.slotStatus();
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ locks, slots }, null, 2) }],
+        };
+      }
+
+      case 'lock_acquire': {
+        if (callDevice && !this.options.ownerApproved && (await this.isDeviceBlocked(callDevice))) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Device "${callDevice}" is in android.blockedDevices; pass --owner-approved to override.`,
+              },
+            ],
+            isError: true,
+          };
+        }
+        if (callDevice) {
+          const avdError = await this.checkAllowedAvd(callDevice);
+          if (avdError) {
+            return {
+              content: [{ type: 'text', text: avdError }],
+              isError: true,
+            };
+          }
+        }
+        const ttlMinutes =
+          typeof args.ttlMinutes === 'number' && Number.isFinite(args.ttlMinutes)
+            ? Math.floor(args.ttlMinutes)
+            : undefined;
+        const waitSecondsRaw =
+          typeof args.waitSeconds === 'number' && Number.isFinite(args.waitSeconds)
+            ? Math.max(0, Math.min(30, args.waitSeconds))
+            : 0;
+        const { isSlot, target } = await this.resolveLockTarget(callDevice);
+        const res = isSlot
+          ? await this.options.locks.acquireSlot({
+              holder: effectiveHolder,
+              exclusive: Boolean(args.exclusive),
+              ttlMinutes,
+              noWait: waitSecondsRaw === 0,
+              waitMinutes: waitSecondsRaw > 0 ? waitSecondsRaw / 60 : undefined,
+            })
+          : await this.options.locks.acquire({
+              target,
+              holder: effectiveHolder,
+              ttlMinutes,
+              noWait: waitSecondsRaw === 0,
+              waitMinutes: waitSecondsRaw > 0 ? waitSecondsRaw / 60 : undefined,
+            });
+        return {
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          ...(res.acquired ? {} : { isError: true }),
+        };
+      }
+
+      case 'lock_renew': {
+        const minutes =
+          typeof args.minutes === 'number' && Number.isFinite(args.minutes)
+            ? Math.floor(args.minutes)
+            : undefined;
+        const { isSlot, target } = await this.resolveLockTarget(callDevice);
+        const renewed = isSlot
+          ? await this.options.locks.renewSlot(effectiveHolder, minutes)
+          : await this.options.locks.renew(target, effectiveHolder, minutes);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ target, holder: effectiveHolder, renewed }, null, 2),
+            },
+          ],
+          ...(renewed ? {} : { isError: true }),
+        };
+      }
+
+      case 'lock_release': {
+        const { isSlot, target } = await this.resolveLockTarget(callDevice);
+        const released = isSlot
+          ? await this.options.locks.releaseSlot(effectiveHolder)
+          : await this.options.locks.release(target, effectiveHolder);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ target, holder: effectiveHolder, released }, null, 2),
+            },
+          ],
+        };
+      }
+
+      default:
+        throw new Error(`Unknown lock tool "${toolName}"`);
+    }
+  }
+
   async evaluateToolCall(
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<GuardDecision> {
+    if (ANDROID_MCP_LOCK_TOOLS.has(toolName)) {
+      return { allowed: true };
+    }
+
     const callDevice =
       typeof args.device === 'string' && args.device.trim()
         ? args.device.trim()
@@ -339,14 +582,15 @@ export class AndroidMcpProxy {
       }
     }
 
+    const effectiveHolder = this.resolveHolder(args);
     if (this.options.config.mcp.requireLock && !this.options.allowUnlocked) {
-      const lockCheck = await this.checkLockForTarget(callDevice);
+      const lockCheck = await this.checkLockForTarget(callDevice, effectiveHolder);
       if (!lockCheck.ok) {
         const targetLabel = lockCheck.target || callDevice || 'mac-devices';
         const detail = lockCheck.reason ? ` (${lockCheck.reason})` : '';
         return {
           allowed: false,
-          reason: `Lock required for mutating MCP tool "${toolName}" on "${targetLabel}" by holder "${this.options.holder}"${detail}. Acquire a lock before invoking mutating tools.`,
+          reason: `Lock required for mutating MCP tool "${toolName}" on "${targetLabel}" by holder "${effectiveHolder}"${detail}. Call \`lock_acquire\` or acquire a lock before invoking mutating tools.`,
         };
       }
     }
@@ -369,12 +613,97 @@ export class AndroidMcpProxy {
     };
   }
 
+  private rewriteChildLine(line: string): string {
+    if (this.initRequestIds.size === 0 && this.listToolsRequestIds.size === 0) {
+      return line;
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return line;
+    }
+    const id = parsed.id;
+    if (typeof id !== 'string' && typeof id !== 'number') {
+      return line;
+    }
+
+    if (this.initRequestIds.delete(id)) {
+      const result = parsed.result;
+      if (result && typeof result === 'object' && !Array.isArray(result)) {
+        const resultObj = result as Record<string, unknown>;
+        resultObj.serverInfo = {
+          name: 'rex-mobile-android',
+          version: '0.3.0',
+        };
+        return JSON.stringify(parsed);
+      }
+      return line;
+    }
+
+    if (this.listToolsRequestIds.delete(id)) {
+      const result = parsed.result;
+      if (result && typeof result === 'object' && !Array.isArray(result)) {
+        const resultObj = result as Record<string, unknown>;
+        const existingTools = Array.isArray(resultObj.tools)
+          ? (resultObj.tools as Array<Record<string, unknown>>)
+          : [];
+        const seenNames = new Set<string>();
+        const enhanced = existingTools.map((tool) => {
+          if (typeof tool.name === 'string') {
+            seenNames.add(tool.name);
+          }
+          const schema = tool.inputSchema;
+          if (schema && typeof schema === 'object' && !Array.isArray(schema)) {
+            const schemaObj = schema as Record<string, unknown>;
+            if (schemaObj.type === 'object') {
+              const props =
+                schemaObj.properties && typeof schemaObj.properties === 'object'
+                  ? (schemaObj.properties as Record<string, unknown>)
+                  : {};
+              if (!('holder' in props)) {
+                return {
+                  ...tool,
+                  inputSchema: {
+                    ...schemaObj,
+                    properties: {
+                      ...props,
+                      holder: HOLDER_PROPERTY_SCHEMA,
+                    },
+                  },
+                };
+              }
+            }
+          }
+          return tool;
+        });
+        for (const lockTool of ANDROID_LOCK_TOOL_DEFINITIONS) {
+          if (!seenNames.has(lockTool.name)) {
+            enhanced.push(lockTool);
+          }
+        }
+        resultObj.tools = enhanced;
+        return JSON.stringify(parsed);
+      }
+      return line;
+    }
+
+    return line;
+  }
+
   private async handleSingleMessage(msg: JsonRpcRequest): Promise<void> {
     if (!msg || typeof msg !== 'object') {
       return;
     }
 
     if (msg.method !== 'tools/call') {
+      if (msg.id !== undefined && msg.id !== null) {
+        if (msg.method === 'initialize') {
+          this.initRequestIds.add(msg.id);
+        } else if (msg.method === 'tools/list') {
+          this.listToolsRequestIds.add(msg.id);
+        }
+      }
       this.forwardToChild(msg);
       return;
     }
@@ -386,9 +715,42 @@ export class AndroidMcpProxy {
         ? (params.arguments as Record<string, unknown>)
         : {};
 
+    if (ANDROID_MCP_LOCK_TOOLS.has(toolName)) {
+      try {
+        const result = await this.executeLockTool(toolName, args);
+        if (msg.id !== undefined) {
+          this.writeOutput({ jsonrpc: '2.0', id: msg.id, result });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (msg.id !== undefined) {
+          this.writeOutput({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              content: [{ type: 'text', text: message }],
+              isError: true,
+            },
+          });
+        }
+      }
+      return;
+    }
+
     const decision = await this.evaluateToolCall(toolName, args);
     if (decision.allowed) {
-      this.forwardToChild(msg);
+      if ('holder' in args) {
+        const { holder: _stripped, ...restArgs } = args;
+        this.forwardToChild({
+          ...msg,
+          params: {
+            ...params,
+            arguments: restArgs,
+          },
+        });
+      } else {
+        this.forwardToChild(msg);
+      }
       return;
     }
 
@@ -433,8 +795,9 @@ export class AndroidMcpProxy {
     childOutRl.on('line', (line) => {
       const trimmed = line.trim();
       if (!trimmed || this.stopped) return;
+      const outLine = this.rewriteChildLine(trimmed);
       if (!this.output.destroyed && !this.output.writableEnded) {
-        this.output.write(`${trimmed}\n`);
+        this.output.write(`${outLine}\n`);
       }
     });
 

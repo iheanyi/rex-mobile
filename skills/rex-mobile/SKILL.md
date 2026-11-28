@@ -15,18 +15,20 @@ Never bypass locks or touch blocked personal devices:
 
 ```bash
 # Acquire an iOS Simulator slot (maps slot 1..N -> port 3201..320N) or named/device lock
-rex-mobile lock take mac-devices --holder <task>
-rex-mobile lock take <device> --holder <task>    # or: rex-mobile lock wait <device> --holder <task>
+rex-mobile lock slot take <task>
+rex-mobile lock take <device> <task>              # or: rex-mobile lock wait <device> <task>
+rex-mobile lock run <device> <task> -- <cmd...>   # wait, run under PID-bound lock, release on exit
 
 # Renew before TTL expires (default 10m, max 30m); release when done
-rex-mobile lock renew <target> --holder <task>
-rex-mobile lock release <target> --holder <task>
+rex-mobile lock renew <target> <task>
+rex-mobile lock release <target> <task>
 ```
 
 - **`blockedDevices`**: rejected unless `--owner-approved` is explicitly passed.
 - **`allowedAvds`**: when configured, emulators outside the allowlist are rejected.
-- **`rex-mobile mcp ios --holder <task>`**: native lock-checked stdio MCP server wrapping `serve-sim` + `simctl` (`list_devices`, `screenshot`, `ui_tree` with `@eN` refs, `find`, `foreground`, `event_log`, `get_ui` are read-only; `tap` by `@eN`/label/`x,y`, `swipe`, `gesture`, `type_text`, `press_button`, `rotate`, `launch_app`, `terminate_app`, `open_url`, `set_ui`, `permissions`, `ca_debug`, `memory_warning` require a Simulator slot lock or return JSON-RPC `-32001`).
-- **`rex-mobile mcp android --holder <task>`** (or `rex-mobile mcp`): wraps `serve-avd mcp` over stdio; read-only tools pass without a lock (unless blocked device), while mutating tools are rejected with JSON-RPC `-32001` unless the holder owns the lock.
+- **`rex-mobile mcp ios`** / **`rex-mobile mcp android`**: both include `lock_status`, `lock_acquire`, `lock_renew`, and `lock_release` tools and accept an optional per-call `holder` parameter so multiple agents can share one global MCP config while isolating their locks.
+- **`rex-mobile mcp ios`**: native lock-checked stdio MCP server wrapping `serve-sim` + `simctl` (`list_devices`, `screenshot`, `ui_tree` with `@eN` refs, `find`, `foreground`, `event_log`, `get_ui`, `lock_status` are read-only; `tap` by `@eN`/label/`x,y`, `swipe`, `gesture`, `type_text`, `press_button`, `rotate`, `launch_app`, `terminate_app`, `open_url`, `set_ui`, `permissions`, `ca_debug`, `memory_warning` require a Simulator slot lock or return JSON-RPC `-32001`).
+- **`rex-mobile mcp android`** (or `rex-mobile mcp`): wraps `serve-avd mcp` over stdio; read-only tools pass without a lock (unless blocked device), while mutating tools are rejected with JSON-RPC `-32001` unless the holder owns the lock.
 
 ## 2. Headless Control Plane
 

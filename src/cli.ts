@@ -35,7 +35,7 @@ export function createProgram(deps: CommandDeps = createDefaultDeps()): Command 
   program
     .name('rex-mobile')
     .description('Multi-agent-safe, terminal-native mobile testing and live preview stack')
-    .version('0.2.0')
+    .version('0.3.0')
     .option('-c, --config <path>', 'Path to .rex-mobile.json');
 
   registerInitCommand(program, deps);

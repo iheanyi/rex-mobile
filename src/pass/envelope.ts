@@ -275,6 +275,45 @@ async function getIosBuildInfo(
   return fields;
 }
 
+function formatLocalTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return iso;
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+async function wakeAndroidDevice(
+  execFn: (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>,
+  serial: string,
+): Promise<void> {
+  await execFn('adb', ['-s', serial, 'shell', 'input keyevent KEYCODE_WAKEUP'], { reject: false });
+  await execFn('adb', ['-s', serial, 'shell', 'wm dismiss-keyguard'], { reject: false });
+}
+
+async function checkIosMainThreadSpins(
+  execFn: (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>,
+  udid: string,
+  startedIso: string,
+  spinCheck: NonNullable<RexMobileConfig['ios']['spinCheck']>,
+): Promise<string[]> {
+  const startLocal = formatLocalTimestamp(startedIso);
+  const predicate = `subsystem == "${spinCheck.subsystem}" AND category == "${spinCheck.category}"`;
+  const res = await execFn(
+    'xcrun',
+    ['simctl', 'spawn', udid, 'log', 'show', '--style', 'compact', '--start', startLocal, '--predicate', predicate],
+    { reject: false },
+  );
+  if (!res.stdout) {
+    return [];
+  }
+  return res.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.includes(spinCheck.message));
+}
+
 async function restoreAndroidDisplaySize(
   execFn: (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>,
   serial: string,
@@ -461,6 +500,9 @@ export async function startPass(
   };
 
   try {
+    if (opts.platform === 'android') {
+      await wakeAndroidDevice(execFn, device);
+    }
     state.revision = await getGitRevision(execFn, cwd);
     state.build =
       opts.platform === 'android'
@@ -717,6 +759,10 @@ export async function endPass(
   }
   const screenshots = entries.filter((name) => name.endsWith('.png'));
   const notes = await collectPassNotes(outDir);
+  const spins =
+    state.platform === 'ios' && config.ios.spinCheck && state.started
+      ? await checkIosMainThreadSpins(execFn, state.device, state.started, config.ios.spinCheck)
+      : undefined;
 
   const cleanBase = toPassManifestBase(state);
   delete cleanBase.recorderPid;
@@ -728,6 +774,7 @@ export async function endPass(
     recordings,
     screenshots,
     notes: notes.length > 0 ? notes : undefined,
+    ...(spins !== undefined ? { main_thread_spins: spins } : {}),
   };
 
   await writeFile(path.join(outDir, 'pass.json'), JSON.stringify(manifest, null, 2), 'utf8');
@@ -737,6 +784,15 @@ export async function endPass(
     `end: ${recordings.length} recording(s), ${screenshots.length} screenshot(s)`,
     now,
   );
+
+  if (spins && spins.length > 0) {
+    throw new Error(
+      `Pass "${state.task}" detected ${spins.length} main-thread spin(s):\n  ${spins.join('\n  ')}`,
+    );
+  }
+  if (!state.noRecord && recordings.length === 0) {
+    throw new Error(`Pass "${state.task}" ended with no recording; evidence has no video.`);
+  }
 
   return manifest;
 }
