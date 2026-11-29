@@ -1315,7 +1315,7 @@ export class IosMcpServer {
           },
           serverInfo: {
             name: 'rex-mobile-ios',
-            version: '0.3.0',
+            version: '0.3.1',
           },
         },
       });

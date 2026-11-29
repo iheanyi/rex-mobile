@@ -634,7 +634,7 @@ export class AndroidMcpProxy {
         const resultObj = result as Record<string, unknown>;
         resultObj.serverInfo = {
           name: 'rex-mobile-android',
-          version: '0.3.0',
+          version: '0.3.1',
         };
         return JSON.stringify(parsed);
       }

@@ -19,9 +19,10 @@ npm install -g rex-mobile
 # write .rex-mobile.json, and link the portable agent skill
 rex-mobile init
 
-# Install/verify the agent skill for Claude Code, Codex, and Antigravity
+# Install/verify the agent skill and MCP servers for Claude Code, Codex, Cursor, and Antigravity
 rex-mobile skill setup
-rex-mobile skill status
+rex-mobile mcp setup
+rex-mobile mcp status
 ```
 
 Prerequisites on macOS/Linux:
@@ -45,6 +46,7 @@ Prerequisites on macOS/Linux:
 | `rex-mobile record android --out <file.mp4> [--duration <sec>]` | Record zero-collision MP4 from live `serve-avd` `/helper/<serial>/stream.avcc` via `ffmpeg -c:v copy` |
 | `rex-mobile pass start\|shot\|note\|end` | Capture revision-bound evidence (`pass.json`, `steps.log`, screenshots, MP4, display preset restore) |
 | `rex-mobile mcp [android\|ios] [--holder <h>] [--device <d>] [--udid <u>] [--owner-approved] [--allow-unlocked]` | Run lock-checked stdio MCP server (`android` wraps `serve-avd mcp`; `ios` wraps `serve-sim` + `simctl` with `@eN` AX refs) |
+| `rex-mobile mcp setup\|status\|remove [--project] [--clients <list>] [--npx] [--print] [--dry-run]` | Register, inspect, or remove `rex-mobile-ios` and `rex-mobile-android` MCP servers across Claude Code, Claude Desktop, Codex, Cursor, Antigravity, or project `.mcp.json` |
 | `rex-mobile skill setup\|status\|remove [--project] [--copy] [--json]` | Install, inspect, or remove `skills/rex-mobile/SKILL.md` for Claude Code, Codex/OpenCode/Pi, and Antigravity/Gemini |
 
 ## Programmatic SDK Example
@@ -103,7 +105,15 @@ rex-mobile open http://127.0.0.1:3201 --ssh mac-studio
 
 ## MCP Servers (`rex-mobile mcp android` & `rex-mobile mcp ios`)
 
-Configure your MCP client (Claude Desktop, Cursor, Codex, Antigravity) with both lock-checked servers:
+Install both lock-checked servers in one command (auto-detects Claude Code, Claude Desktop, Codex, Cursor, and Antigravity/Gemini; pass `--project` for a repo-level `.mcp.json` or `--print` for copy-paste snippets):
+
+```bash
+rex-mobile mcp setup            # register in all detected local AI clients
+rex-mobile mcp setup --project  # or write portable .mcp.json in this repo
+rex-mobile mcp status           # verify registration
+```
+
+Or configure manually:
 
 ```json
 {

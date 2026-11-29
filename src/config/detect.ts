@@ -29,22 +29,144 @@ async function listDirSafe(dirPath: string): Promise<string[]> {
   }
 }
 
-async function findIosProjectPath(rootDir: string): Promise<string | undefined> {
+const AUXILIARY_BUNDLE_SUFFIX_RE =
+  /(?:^|[.-])(tests?|uitests?|unit-?tests?|extension|widgets?|share|safari|notification|clip|watch(?:kit)?(?:app|extension)?|stickers?|intents?|today|broadcast|keyboard|messages?)$/i;
+
+function normalizeBundleIdCandidate(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^["']|["']$/g, '');
+  if (!trimmed || trimmed.includes('$(') || trimmed.includes('${')) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9-]+$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function pickPrimaryBundleId(candidates: Iterable<string>): string | undefined {
+  const valid: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of candidates) {
+    const clean = normalizeBundleIdCandidate(raw);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    valid.push(clean);
+  }
+  if (valid.length === 0) {
+    return undefined;
+  }
+  const primary = valid.filter((id) => !AUXILIARY_BUNDLE_SUFFIX_RE.test(id));
+  const pool = primary.length > 0 ? primary : valid;
+  pool.sort((a, b) => a.length - b.length || a.localeCompare(b));
+  return pool[0];
+}
+
+function extractBundleIdsFromPbxproj(content: string): string[] {
+  const matches: string[] = [];
+  for (const m of content.matchAll(/PRODUCT_BUNDLE_IDENTIFIER\s*=\s*"?([^";\r\n]+)"?\s*;/g)) {
+    if (m[1]) matches.push(m[1]);
+  }
+  return matches;
+}
+
+function extractBundleIdsFromProjectYml(content: string): string[] {
+  const matches: string[] = [];
+  for (const m of content.matchAll(/PRODUCT_BUNDLE_IDENTIFIER\s*:\s*["']?([^"'\s#]+)["']?/g)) {
+    if (m[1]) matches.push(m[1]);
+  }
+  return matches;
+}
+
+function extractBundleIdsFromXcconfig(content: string): string[] {
+  const matches: string[] = [];
+  for (const m of content.matchAll(/^\s*PRODUCT_BUNDLE_IDENTIFIER\s*=\s*([^\s#/]+)/gm)) {
+    if (m[1]) matches.push(m[1]);
+  }
+  return matches;
+}
+
+function extractBundleIdsFromInfoPlist(content: string): string[] {
+  const matches: string[] = [];
+  for (const m of content.matchAll(/<key>\s*CFBundleIdentifier\s*<\/key>\s*<string>([^<]+)<\/string>/g)) {
+    if (m[1]) matches.push(m[1]);
+  }
+  return matches;
+}
+
+async function findIosProjectInfo(
+  rootDir: string,
+): Promise<{ projectPath?: string; bundleId?: string }> {
+  let projectPath: string | undefined;
+  const bundleCandidates: string[] = [];
+
   for (const relDir of ['.', 'ios', 'iosApp']) {
     const dir = path.join(rootDir, relDir);
     const entries = await listDirSafe(dir);
+    if (entries.length === 0) continue;
+
     for (const entry of entries) {
       if (
-        entry.endsWith('.xcworkspace') ||
-        entry.endsWith('.xcodeproj') ||
-        entry === 'project.yml' ||
-        entry === 'Package.swift'
+        !projectPath &&
+        (entry.endsWith('.xcworkspace') ||
+          entry.endsWith('.xcodeproj') ||
+          entry === 'project.yml' ||
+          entry === 'Package.swift')
       ) {
-        return relDir === '.' ? entry : path.posix.join(relDir, entry);
+        projectPath = relDir === '.' ? entry : path.posix.join(relDir, entry);
+      }
+
+      if (entry.endsWith('.xcodeproj')) {
+        const pbx = await readTextIfExists(path.join(dir, entry, 'project.pbxproj'));
+        if (pbx) {
+          bundleCandidates.push(...extractBundleIdsFromPbxproj(pbx));
+        }
+      } else if (entry === 'project.yml') {
+        const yml = await readTextIfExists(path.join(dir, entry));
+        if (yml) {
+          bundleCandidates.push(...extractBundleIdsFromProjectYml(yml));
+        }
+      } else if (entry.endsWith('.xcconfig')) {
+        const xcc = await readTextIfExists(path.join(dir, entry));
+        if (xcc) {
+          bundleCandidates.push(...extractBundleIdsFromXcconfig(xcc));
+        }
+      } else if (entry === 'Info.plist') {
+        const plist = await readTextIfExists(path.join(dir, entry));
+        if (plist) {
+          bundleCandidates.push(...extractBundleIdsFromInfoPlist(plist));
+        }
+      }
+    }
+
+    // Check Config/*.xcconfig and one level down for <AppName>/Info.plist
+    for (const configSubdir of ['Config', 'Configs', 'Configuration']) {
+      const cfgEntries = await listDirSafe(path.join(dir, configSubdir));
+      for (const cfgFile of cfgEntries) {
+        if (!cfgFile.endsWith('.xcconfig')) continue;
+        const xcc = await readTextIfExists(path.join(dir, configSubdir, cfgFile));
+        if (xcc) {
+          bundleCandidates.push(...extractBundleIdsFromXcconfig(xcc));
+        }
+      }
+    }
+
+    if (bundleCandidates.length === 0) {
+      for (const entry of entries) {
+        if (entry.startsWith('.') || entry === 'node_modules' || entry === 'Pods' || entry === 'DerivedData' || entry === 'build') {
+          continue;
+        }
+        const nestedPlist = await readTextIfExists(path.join(dir, entry, 'Info.plist'));
+        if (nestedPlist) {
+          bundleCandidates.push(...extractBundleIdsFromInfoPlist(nestedPlist));
+        }
       }
     }
   }
-  return undefined;
+
+  return {
+    projectPath,
+    bundleId: pickPrimaryBundleId(bundleCandidates),
+  };
 }
 
 async function findAndroidGradleInfo(
@@ -201,7 +323,7 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
           ? ['android']
           : ['ios', 'android'];
     const androidInfo = await findAndroidGradleInfo(rootDir);
-    const iosProjectPath = await findIosProjectPath(rootDir);
+    const iosInfo = await findIosProjectInfo(rootDir);
 
     return {
       type: 'react-native',
@@ -209,7 +331,13 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
       name: defaultName,
       rootDir,
       signals: ['package.json:react-native'],
-      ios: iosProjectPath ? { projectPath: iosProjectPath } : undefined,
+      ios:
+        iosInfo.projectPath || iosInfo.bundleId
+          ? {
+              ...(iosInfo.projectPath ? { projectPath: iosInfo.projectPath } : {}),
+              ...(iosInfo.bundleId ? { bundleId: iosInfo.bundleId } : {}),
+            }
+          : undefined,
       android:
         androidInfo.packageId || androidInfo.gradlePath
           ? { packageId: androidInfo.packageId, gradlePath: androidInfo.gradlePath }
@@ -223,7 +351,7 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
     const pubNameMatch = pubspec.match(/^name:\s*([^\s#]+)/m);
     const name = pubNameMatch?.[1]?.trim() || defaultName;
     const androidInfo = await findAndroidGradleInfo(rootDir);
-    const iosProjectPath = await findIosProjectPath(rootDir);
+    const iosInfo = await findIosProjectInfo(rootDir);
 
     return {
       type: 'flutter',
@@ -231,7 +359,13 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
       name,
       rootDir,
       signals: ['pubspec.yaml:flutter'],
-      ios: iosProjectPath ? { projectPath: iosProjectPath } : undefined,
+      ios:
+        iosInfo.projectPath || iosInfo.bundleId
+          ? {
+              ...(iosInfo.projectPath ? { projectPath: iosInfo.projectPath } : {}),
+              ...(iosInfo.bundleId ? { bundleId: iosInfo.bundleId } : {}),
+            }
+          : undefined,
       android:
         androidInfo.packageId || androidInfo.gradlePath
           ? { packageId: androidInfo.packageId, gradlePath: androidInfo.gradlePath }
@@ -265,7 +399,8 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
   const hasGradleSettings =
     existsSync(path.join(rootDir, 'settings.gradle.kts')) ||
     existsSync(path.join(rootDir, 'settings.gradle'));
-  const iosProjectPath = await findIosProjectPath(rootDir);
+  const iosInfo = await findIosProjectInfo(rootDir);
+  const iosProjectPath = iosInfo.projectPath;
   const hasIosSubdirProject =
     iosProjectPath !== undefined &&
     (iosProjectPath.startsWith('ios/') || iosProjectPath.startsWith('iosApp/'));
@@ -281,7 +416,13 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
       name: defaultName,
       rootDir,
       signals: kmpSignals,
-      ios: iosProjectPath ? { projectPath: iosProjectPath } : undefined,
+      ios:
+        iosInfo.projectPath || iosInfo.bundleId
+          ? {
+              ...(iosInfo.projectPath ? { projectPath: iosInfo.projectPath } : {}),
+              ...(iosInfo.bundleId ? { bundleId: iosInfo.bundleId } : {}),
+            }
+          : undefined,
       android:
         androidInfo.packageId || androidInfo.gradlePath
           ? { packageId: androidInfo.packageId, gradlePath: androidInfo.gradlePath }
@@ -300,7 +441,10 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
       name: defaultName,
       rootDir,
       signals: [iosProjectPath],
-      ios: { projectPath: iosProjectPath },
+      ios: {
+        projectPath: iosProjectPath,
+        ...(iosInfo.bundleId ? { bundleId: iosInfo.bundleId } : {}),
+      },
     };
   }
 
@@ -328,7 +472,10 @@ export async function detectProject(cwd = process.cwd()): Promise<DetectedProjec
       name: defaultName,
       rootDir,
       signals: [iosProjectPath, androidInfo.gradlePath ?? 'android'],
-      ios: { projectPath: iosProjectPath },
+      ios: {
+        projectPath: iosProjectPath,
+        ...(iosInfo.bundleId ? { bundleId: iosInfo.bundleId } : {}),
+      },
       android: {
         packageId: androidInfo.packageId,
         gradlePath: androidInfo.gradlePath,

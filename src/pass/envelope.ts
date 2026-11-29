@@ -3,9 +3,11 @@ import { existsSync, realpathSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
+  AndroidDeviceInfo,
   CommandDeps,
   ExecOptions,
   ExecResult,
+  IosSimulatorDevice,
   LockProvider,
   PassEndOptions,
   PassGitRevision,
@@ -17,6 +19,7 @@ import type {
   RexMobileConfig,
 } from '../types.js';
 import { createLockProvider } from '../locks/provider.js';
+import { loadPreviewStates } from '../runtime/ios.js';
 import {
   exec,
   isPidAlive,
@@ -41,6 +44,8 @@ export interface PassDeps {
   stopProcess?: (pid: number, graceMs?: number) => Promise<boolean>;
   isPidAlive?: (pid: number | null | undefined) => boolean;
   recordAvcc?: CommandDeps['recordAvcc'];
+  discoverIosSimulators?: () => Promise<IosSimulatorDevice[]>;
+  discoverAndroidDevices?: () => Promise<AndroidDeviceInfo[]>;
   cwd?: string;
   now?: () => Date;
 }
@@ -368,6 +373,152 @@ async function resolveCliRecordInvocation(): Promise<{ cmd: string; prefixArgs: 
   return { cmd: 'rex-mobile', prefixArgs: [] };
 }
 
+async function autoDetectIosDevice(
+  config: RexMobileConfig,
+  task: string,
+  lockProvider: LockProvider,
+  execFn: (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>,
+  discoverFn?: () => Promise<IosSimulatorDevice[]>,
+): Promise<string> {
+  const stateDir = getStateDir(config.locks.dir);
+  const previews = await loadPreviewStates(stateDir, { platform: 'ios', holder: task });
+  const activePreview = previews.find((p) => p.alive && p.device);
+  if (activePreview) {
+    return activePreview.device;
+  }
+
+  let sims: IosSimulatorDevice[] = [];
+  if (discoverFn) {
+    sims = await discoverFn();
+  } else {
+    const res = await execFn('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
+      timeoutMs: 15_000,
+      reject: false,
+    });
+    if (res.exitCode === 0 && res.stdout.trim()) {
+      try {
+        const parsed = JSON.parse(res.stdout) as {
+          devices?: Record<string, Array<{ udid?: string; name?: string; state?: string; isAvailable?: boolean }>>;
+        };
+        for (const [runtime, group] of Object.entries(parsed.devices ?? {})) {
+          for (const d of group) {
+            if (!d.udid || !d.name) continue;
+            sims.push({
+              udid: d.udid,
+              name: d.name,
+              state: d.state ?? 'Unknown',
+              runtime,
+              isAvailable: d.isAvailable ?? true,
+            });
+          }
+        }
+      } catch {
+        // Fall through to error below
+      }
+    }
+  }
+
+  const slots = await lockProvider.slotsOf(task).catch(() => []);
+  const primarySlot = slots[0];
+  if (primarySlot && config.ios.slotSimulators?.[primarySlot - 1]) {
+    const slotName = config.ios.slotSimulators[primarySlot - 1]!;
+    const slotMatch =
+      sims.find((s) => (s.udid === slotName || s.name === slotName) && s.state === 'Booted') ??
+      sims.find((s) => s.udid === slotName || s.name === slotName);
+    if (slotMatch) {
+      return slotMatch.udid;
+    }
+  }
+
+  const booted = sims.filter((s) => s.state === 'Booted');
+  if (booted.length > 0) {
+    return booted[0]!.udid;
+  }
+
+  throw new Error(
+    'No booted iOS Simulator found. Boot a Simulator, configure ios.defaultSimulator, or pass a Simulator UDID.',
+  );
+}
+
+async function autoDetectAndroidDevice(
+  config: RexMobileConfig,
+  task: string,
+  ownerApproved: boolean | undefined,
+  execFn: (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>,
+  discoverFn?: () => Promise<AndroidDeviceInfo[]>,
+): Promise<string> {
+  const stateDir = getStateDir(config.locks.dir);
+  const previews = await loadPreviewStates(stateDir, { platform: 'android', holder: task });
+  const activePreview = previews.find((p) => p.alive && p.device);
+  if (activePreview) {
+    return activePreview.device;
+  }
+
+  let devices: Array<{
+    serial: string;
+    codename?: string;
+    avdName?: string;
+    kind?: AndroidDeviceInfo['kind'];
+  }> = [];
+  if (discoverFn) {
+    devices = await discoverFn();
+  } else {
+    const res = await execFn('adb', ['devices', '-l'], { timeoutMs: 10_000, reject: false });
+    if (res.exitCode === 0) {
+      for (const rawLine of res.stdout.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('List of devices')) continue;
+        const parts = line.split(/\s+/);
+        const serial = parts[0];
+        const state = parts[1];
+        if (!serial || state !== 'device') continue;
+        const deviceToken = parts.find((p) => p.startsWith('device:'));
+        const codename = deviceToken ? deviceToken.slice('device:'.length) : undefined;
+        devices.push({ serial, codename });
+      }
+    }
+  }
+
+  const blocked = new Set(config.android.blockedDevices);
+  const allowedAvds = config.android.allowedAvds ? new Set(config.android.allowedAvds) : null;
+
+  const eligible: string[] = [];
+  for (const dev of devices) {
+    let codename = dev.codename;
+    if (!codename) {
+      const prop = await execFn('adb', ['-s', dev.serial, 'shell', 'getprop ro.product.device'], {
+        reject: false,
+      });
+      codename = prop.stdout.trim() || undefined;
+    }
+    if (!ownerApproved && (blocked.has(dev.serial) || (codename && blocked.has(codename)))) {
+      continue;
+    }
+    const isEmulator = dev.serial.startsWith('emulator-') || dev.kind === 'emulator';
+    if (isEmulator && allowedAvds !== null) {
+      let avd = dev.avdName;
+      if (!avd) {
+        const avdRes = await execFn('adb', ['-s', dev.serial, 'emu', 'avd', 'name'], {
+          reject: false,
+        });
+        avd = avdRes.stdout.split(/\r?\n/, 1)[0]?.trim() || undefined;
+      }
+      if (!avd || !allowedAvds.has(avd)) {
+        continue;
+      }
+    }
+    eligible.push(dev.serial);
+  }
+
+  if (eligible.length > 0) {
+    return eligible[0]!;
+  }
+
+  throw new Error(
+    'No eligible connected Android device found via `adb devices -l`. Connect a device/emulator, configure android.defaultDevice, or pass a serial.',
+  );
+}
+
 function toPassManifestBase(state: StoredPassState): PassState {
   const { noRecord: _n, screenrecord: _s, allowUnlocked: _a, ...rest } = state;
   return rest;
@@ -394,7 +545,22 @@ export async function startPass(
     opts.device ??
     (opts.platform === 'android' ? config.android.defaultDevice : config.ios.defaultSimulator);
   if (!device) {
-    throw new Error(`No ${opts.platform} device specified and no default device is configured`);
+    device =
+      opts.platform === 'android'
+        ? await autoDetectAndroidDevice(
+            config,
+            opts.task,
+            opts.ownerApproved,
+            execFn,
+            deps.discoverAndroidDevices,
+          )
+        : await autoDetectIosDevice(
+            config,
+            opts.task,
+            lockProvider,
+            execFn,
+            deps.discoverIosSimulators,
+          );
   }
 
   let lockTarget: string;

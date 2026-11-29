@@ -477,4 +477,50 @@ describe('pass envelope (pass.json, steps.log, earlier set-aside, display preset
     const passJson = JSON.parse(await readFile(path.join(outDir, 'pass.json'), 'utf8'));
     expect(passJson.main_thread_spins).toEqual(['2026-11-28 16:00:01 Main thread spinning for 2.1s']);
   });
+
+  it('auto-detects a booted iOS Simulator and an eligible connected Android device when omitted', async () => {
+    const root = await makeTempDir();
+    const lockDir = path.join(root, 'locks');
+    await mkdir(lockDir, { recursive: true });
+    const config = await makeConfig(lockDir);
+    const lockProvider = createLockProvider(config);
+
+    // iOS: picks the booted simulator automatically with no device arg and no defaultSimulator
+    const iosState = await startPass(
+      config,
+      { task: 'auto-ios', platform: 'ios', out: path.join(root, 'ios-ev'), noRecord: true, allowUnlocked: true },
+      {
+        lockProvider,
+        cwd: root,
+        exec: async () => okResult(''),
+        discoverIosSimulators: async () => [
+          { udid: 'SIM-OFF', name: 'iPhone 16', state: 'Shutdown', runtime: 'iOS-18' },
+          { udid: 'SIM-BOOTED', name: 'iPhone 16 Pro', state: 'Booted', runtime: 'iOS-18' },
+        ],
+      },
+    );
+    expect(iosState.device).toBe('SIM-BOOTED');
+    await endPass(config, { task: 'auto-ios' }, { lockProvider, cwd: root, exec: async () => okResult('') });
+
+    // Android: skips blocked personal device and picks the eligible connected phone
+    const androidState = await startPass(
+      config,
+      { task: 'auto-android', platform: 'android', out: path.join(root, 'and-ev'), noRecord: true, allowUnlocked: true },
+      {
+        lockProvider,
+        cwd: root,
+        exec: async (_cmd, args) => {
+          if (args.includes('getprop ro.product.device')) return okResult('husky\n');
+          return okResult('');
+        },
+        discoverAndroidDevices: async () => [
+          { serial: 'PERSONAL1', codename: 'grizzly', model: 'Pixel_11', kind: 'phone', connection: 'usb' },
+          { serial: 'EMU-OTHER', codename: 'emu64a', model: 'sdk', kind: 'emulator', connection: 'emulator', avdName: 'other-avd' },
+          { serial: 'HUSKY123', codename: 'husky', model: 'Pixel_8_Pro', kind: 'phone', connection: 'usb' },
+        ],
+      },
+    );
+    expect(androidState.device).toBe('HUSKY123');
+    await endPass(config, { task: 'auto-android' }, { lockProvider, cwd: root, exec: async () => okResult('') });
+  });
 });

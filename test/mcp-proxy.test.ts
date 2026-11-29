@@ -17,6 +17,7 @@ import {
 import { detectProject } from '../src/config/detect.js';
 import { resolveConfig } from '../src/config/schema.js';
 import { AndroidMcpProxy, MCP_GUARD_ERROR_CODE } from '../src/mcp/android-proxy.js';
+import { getMcpStatus, removeMcp, setupMcp } from '../src/mcp/setup.js';
 import type {
   CommandDeps,
   LockAcquireOptions,
@@ -813,6 +814,85 @@ rl.on('line', (line) => {
         client.close();
         await proxy.stop();
       }
+    });
+  });
+
+  describe('mcp setup / status / remove', () => {
+    it('installs, inspects, updates idempotently, and removes MCP configs across JSON and TOML clients', async () => {
+      const tmpHome = await makeTempDir('rex-mcp-home-');
+      const tmpProj = await makeTempDir('rex-mcp-proj-');
+
+      // Seed existing client dirs/configs to ensure non-destructive edits
+      await writeFile(
+        path.join(tmpHome, '.claude.json'),
+        JSON.stringify({ mcpServers: { existing: { command: 'keep-me' } }, otherSetting: true }, null, 2),
+      );
+      await mkdir(path.join(tmpHome, '.codex'), { recursive: true });
+      await writeFile(
+        path.join(tmpHome, '.codex', 'config.toml'),
+        'model = "gpt-5"\n\n[mcp_servers.existing]\ncommand = "keep-me"\n',
+      );
+      await mkdir(path.join(tmpHome, '.gemini', 'config'), { recursive: true });
+
+      // Dry-run does not write files
+      const dry = await setupMcp({ homeDir: tmpHome, command: '/usr/local/bin/rex-mobile', dryRun: true, platform: 'darwin' });
+      expect(dry.targets.map((t) => t.id)).toEqual(['claude', 'codex', 'gemini']);
+      expect(dry.targets.every((t) => t.action === 'would-install')).toBe(true);
+      expect((await getMcpStatus({ homeDir: tmpHome, platform: 'darwin' })).ok).toBe(false);
+
+      // Install into detected clients
+      const installed = await setupMcp({ homeDir: tmpHome, command: '/usr/local/bin/rex-mobile', platform: 'darwin' });
+      expect(installed.targets.every((t) => t.action === 'installed')).toBe(true);
+
+      // Existing settings preserved in both JSON and TOML
+      const claudeJson = JSON.parse(await readFile(path.join(tmpHome, '.claude.json'), 'utf8')) as {
+        otherSetting: boolean;
+        mcpServers: Record<string, { command: string; args: string[] }>;
+      };
+      expect(claudeJson.otherSetting).toBe(true);
+      expect(claudeJson.mcpServers.existing).toEqual({ command: 'keep-me' });
+      expect(claudeJson.mcpServers['rex-mobile-ios']).toEqual({
+        command: '/usr/local/bin/rex-mobile',
+        args: ['mcp', 'ios'],
+      });
+
+      const codexToml = await readFile(path.join(tmpHome, '.codex', 'config.toml'), 'utf8');
+      expect(codexToml).toContain('model = "gpt-5"');
+      expect(codexToml).toContain('[mcp_servers.existing]');
+      expect(codexToml).toContain('[mcp_servers.rex-mobile-ios]');
+      expect(codexToml).toContain('[mcp_servers.rex-mobile-android]');
+
+      // Second run is idempotent
+      const second = await setupMcp({ homeDir: tmpHome, command: '/usr/local/bin/rex-mobile', platform: 'darwin' });
+      expect(second.targets.every((t) => t.action === 'unchanged')).toBe(true);
+      expect((await getMcpStatus({ homeDir: tmpHome, platform: 'darwin' })).ok).toBe(true);
+
+      // Remove cleans only rex-mobile entries
+      const removed = await removeMcp({ homeDir: tmpHome, platform: 'darwin' });
+      expect(removed.targets.filter((t) => t.action === 'removed').map((t) => t.id)).toEqual([
+        'claude',
+        'codex',
+        'gemini',
+      ]);
+      const claudeAfter = JSON.parse(await readFile(path.join(tmpHome, '.claude.json'), 'utf8')) as {
+        mcpServers: Record<string, unknown>;
+      };
+      expect(Object.keys(claudeAfter.mcpServers)).toEqual(['existing']);
+      const codexAfter = await readFile(path.join(tmpHome, '.codex', 'config.toml'), 'utf8');
+      expect(codexAfter).toContain('[mcp_servers.existing]');
+      expect(codexAfter).not.toContain('rex-mobile-ios');
+
+      // --project writes portable .mcp.json
+      const projRes = await setupMcp({ project: true, cwd: tmpProj });
+      expect(projRes.targets).toHaveLength(1);
+      expect(projRes.targets[0]?.action).toBe('installed');
+      const projJson = JSON.parse(await readFile(path.join(tmpProj, '.mcp.json'), 'utf8')) as {
+        mcpServers: Record<string, { command: string; args: string[] }>;
+      };
+      expect(projJson.mcpServers['rex-mobile-ios']).toEqual({
+        command: 'rex-mobile',
+        args: ['mcp', 'ios'],
+      });
     });
   });
 

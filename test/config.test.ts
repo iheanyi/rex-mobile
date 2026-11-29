@@ -307,14 +307,38 @@ describe('Stage 0 config, detection, exec, and ports', () => {
       expect(detected.ios?.projectPath).toBe('iosApp/SampleApp.xcodeproj');
     });
 
-    it('detects native-ios', async () => {
+    it('detects native-ios and extracts primary PRODUCT_BUNDLE_IDENTIFIER from pbxproj/project.yml/xcconfig', async () => {
       const dir = await makeTempDir();
       await mkdir(path.join(dir, 'App.xcodeproj'), { recursive: true });
+      await writeFile(
+        path.join(dir, 'App.xcodeproj', 'project.pbxproj'),
+        [
+          'buildSettings = {',
+          '  PRODUCT_BUNDLE_IDENTIFIER = "$(CUSTOM_BUNDLE_ID)";',
+          '  PRODUCT_BUNDLE_IDENTIFIER = com.acme.notes.UITests;',
+          '  PRODUCT_BUNDLE_IDENTIFIER = com.acme.notes.WidgetExtension;',
+          '  PRODUCT_BUNDLE_IDENTIFIER = "com.acme.notes";',
+          '};',
+        ].join('\n'),
+      );
 
       const detected = await detectProject(dir);
       expect(detected.type).toBe('native-ios');
       expect(detected.platforms).toEqual(['ios']);
       expect(detected.ios?.projectPath).toBe('App.xcodeproj');
+      expect(detected.ios?.bundleId).toBe('com.acme.notes');
+
+      // Also extracts from XcodeGen project.yml / Config/*.xcconfig on KMP/Flutter repos
+      const ymlDir = await makeTempDir();
+      await mkdir(path.join(ymlDir, 'ios', 'Config'), { recursive: true });
+      await writeFile(path.join(ymlDir, 'ios', 'project.yml'), 'name: Demo\n');
+      await writeFile(
+        path.join(ymlDir, 'ios', 'Config', 'App.xcconfig'),
+        'PRODUCT_BUNDLE_IDENTIFIER = com.acme.demo\n',
+      );
+      const ymlDetected = await detectProject(ymlDir);
+      expect(ymlDetected.type).toBe('native-ios');
+      expect(ymlDetected.ios?.bundleId).toBe('com.acme.demo');
     });
 
     it('detects native-android', async () => {

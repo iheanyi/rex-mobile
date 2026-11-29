@@ -172,7 +172,7 @@ describe('CLI & SDK end-to-end', () => {
 
     const verRes = await runCli(['--version'], { cwd: root, env });
     expect(verRes.exitCode).toBe(0);
-    expect(verRes.stdout.trim()).toBe('0.3.0');
+    expect(verRes.stdout.trim()).toBe('0.3.1');
 
     const helpRes = await runCli(['--help'], { cwd: root, env });
     expect(helpRes.exitCode).toBe(0);
@@ -618,6 +618,25 @@ process.exit(0);
     const afterStatus = await runCli(['skill', 'status', '--json'], { cwd: root, env });
     expect(afterStatus.exitCode).toBe(0);
     expect((JSON.parse(afterStatus.stdout) as { ok: boolean }).ok).toBe(false);
+
+    // MCP setup / status / print / remove via CLI
+    const mcpSetup = await runCli(['mcp', 'setup', '--project', '--json'], { cwd: root, env });
+    expect(mcpSetup.exitCode).toBe(0);
+    expect(existsSync(path.join(root, '.mcp.json'))).toBe(true);
+
+    const mcpStatus = await runCli(['mcp', 'status', '--project', '--json'], { cwd: root, env });
+    expect(mcpStatus.exitCode).toBe(0);
+    expect((JSON.parse(mcpStatus.stdout) as { ok: boolean }).ok).toBe(true);
+
+    const mcpPrint = await runCli(['mcp', 'setup', '--print', '--npx'], { cwd: root, env });
+    expect(mcpPrint.exitCode).toBe(0);
+    expect(mcpPrint.stdout).toContain('rex-mobile-ios');
+    expect(mcpPrint.stdout).toContain('[mcp_servers.rex-mobile-android]');
+
+    const mcpRemove = await runCli(['mcp', 'remove', '--project', '--json'], { cwd: root, env });
+    expect(mcpRemove.exitCode).toBe(0);
+    const mcpAfter = await runCli(['mcp', 'status', '--project', '--json'], { cwd: root, env });
+    expect((JSON.parse(mcpAfter.stdout) as { ok: boolean }).ok).toBe(false);
   });
 
   it('exports full programmatic SDK from dist/sdk.js without side effects', async () => {
@@ -667,6 +686,10 @@ process.exit(0);
       'removeSkill',
       'resolveSkillSourceDir',
       'getSkillTargets',
+      'setupMcp',
+      'getMcpStatus',
+      'removeMcp',
+      'formatMcpSnippets',
     ];
 
     for (const symbol of expectedFunctionsAndClasses) {

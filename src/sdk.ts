@@ -131,6 +131,30 @@ export {
   normalizeIosAxTree,
   parseServeSimListOutput,
 } from './mcp/ios-server.js';
+export {
+  type McpClientId,
+  type McpInstallState,
+  type McpRemoveOptions,
+  type McpRemoveResult,
+  type McpServerCommandSpec,
+  type McpSetupOptions,
+  type McpSetupResult,
+  type McpStatusOptions,
+  type McpStatusReport,
+  type McpTargetRemoveResult,
+  type McpTargetSetupResult,
+  type McpTargetSpec,
+  type McpTargetStatus,
+  MCP_SERVER_ANDROID,
+  MCP_SERVER_IOS,
+  formatMcpSnippets,
+  getMcpStatus,
+  getMcpTargets,
+  parseMcpClientsArg,
+  removeMcp,
+  resolveMcpCommandSpec,
+  setupMcp,
+} from './mcp/setup.js';
 export { type RunDoctorOptions, runDoctor } from './commands/doctor.js';
 export { type RunInitOptions, type RunInitResult, runInit } from './commands/init.js';
 export { startBothPreviews } from './commands/start.js';
